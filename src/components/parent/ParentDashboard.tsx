@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { motion } from 'framer-motion';
 import { 
   Heart, 
@@ -24,11 +24,12 @@ import { ConversationGuides } from './ConversationGuides';
 import { ParentingGuide } from './ParentingGuide';
 import { ParentGuideView } from './ParentGuideView';
 import { useAppStore } from '../../store';
-import { SomaticBreathingCompanion } from '../growth/SomaticBreathingCompanion';
-import { LifeBlueprintExport } from '../growth/LifeBlueprintExport';
-import { AtmaJnanaOriginModal } from '../common/AtmaJnanaOriginModal';
-import { AboutDeveloperModal } from '../common/AboutDeveloperModal';
 import { resolveSixteenType } from '../../engine/assessment/sixteenPersonalities';
+
+const SomaticBreathingCompanion = lazy(() => import('../growth/SomaticBreathingCompanion').then(m => ({ default: m.SomaticBreathingCompanion })));
+const LifeBlueprintExport = lazy(() => import('../growth/LifeBlueprintExport').then(m => ({ default: m.LifeBlueprintExport })));
+const AtmaJnanaOriginModal = lazy(() => import('../common/AtmaJnanaOriginModal').then(m => ({ default: m.AtmaJnanaOriginModal })));
+const AboutDeveloperModal = lazy(() => import('../common/AboutDeveloperModal').then(m => ({ default: m.AboutDeveloperModal })));
 import { QrCameraScanner } from '../scanner/QrCameraScanner';
 import { 
   getPairedTeenInfo, 
@@ -654,36 +655,44 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({ onExit }) => {
         </div>
       )}
 
-      {/* Somatic Breathing Modal */}
-      {showBreathingModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
-          <SomaticBreathingCompanion
-            isModal={true}
-            onClose={() => setShowBreathingModal(false)}
+      <Suspense fallback={null}>
+        {/* Somatic Breathing Modal */}
+        {showBreathingModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+            <SomaticBreathingCompanion
+              isModal={true}
+              onClose={() => setShowBreathingModal(false)}
+            />
+          </div>
+        )}
+
+        {/* Life Blueprint Export Modal */}
+        {showBlueprintModal && (
+          <LifeBlueprintExport
+            isOpen={showBlueprintModal}
+            onClose={() => setShowBlueprintModal(false)}
+            user={storeUser}
+            profile={storeProfile}
+            sixteenType={sixteenType}
           />
-        </div>
-      )}
+        )}
 
-      {/* Life Blueprint Export Modal */}
-      <LifeBlueprintExport
-        isOpen={showBlueprintModal}
-        onClose={() => setShowBlueprintModal(false)}
-        user={storeUser}
-        profile={storeProfile}
-        sixteenType={sixteenType}
-      />
+        {/* Atma-Jnana Origin & Philosophy Modal */}
+        {showAtmaModal && (
+          <AtmaJnanaOriginModal
+            isOpen={showAtmaModal}
+            onClose={() => setShowAtmaModal(false)}
+          />
+        )}
 
-      {/* Atma-Jnana Origin & Philosophy Modal */}
-      <AtmaJnanaOriginModal
-        isOpen={showAtmaModal}
-        onClose={() => setShowAtmaModal(false)}
-      />
-
-      {/* Meet the Developer Modal */}
-      <AboutDeveloperModal
-        isOpen={showDevModal}
-        onClose={() => setShowDevModal(false)}
-      />
+        {/* Meet the Developer Modal */}
+        {showDevModal && (
+          <AboutDeveloperModal
+            isOpen={showDevModal}
+            onClose={() => setShowDevModal(false)}
+          />
+        )}
+      </Suspense>
 
       {/* QR Camera Scanner Modal for Re-pairing */}
       {showScannerModal && (

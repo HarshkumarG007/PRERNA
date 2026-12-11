@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { 
@@ -34,12 +34,13 @@ import { SixteenTypeCard } from '../personality/SixteenTypeCard';
 import { resolveSixteenType } from '../../engine/assessment/sixteenPersonalities';
 import { useNetworkStatus } from '../../hooks/useNetworkStatus';
 import { useAppStore, useUser, useProfile } from '../../store';
-import { SomaticBreathingCompanion } from '../growth/SomaticBreathingCompanion';
-import { LifeBlueprintExport } from '../growth/LifeBlueprintExport';
-import { AtmaJnanaOriginModal } from '../common/AtmaJnanaOriginModal';
-import { AboutDeveloperModal } from '../common/AboutDeveloperModal';
 import { InstallPwaPill } from '../common/InstallPwaPill';
 import { sovereignVoice } from '../../utils/speechSynthesis';
+
+const SomaticBreathingCompanion = lazy(() => import('../growth/SomaticBreathingCompanion').then(m => ({ default: m.SomaticBreathingCompanion })));
+const LifeBlueprintExport = lazy(() => import('../growth/LifeBlueprintExport').then(m => ({ default: m.LifeBlueprintExport })));
+const AtmaJnanaOriginModal = lazy(() => import('../common/AtmaJnanaOriginModal').then(m => ({ default: m.AtmaJnanaOriginModal })));
+const AboutDeveloperModal = lazy(() => import('../common/AboutDeveloperModal').then(m => ({ default: m.AboutDeveloperModal })));
 
 export const Dashboard: React.FC = () => {
   const user = useUser();
@@ -478,36 +479,44 @@ export const Dashboard: React.FC = () => {
         </div>
       </nav>
 
-      {/* Somatic Breathing Modal */}
-      {showBreathingModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
-          <SomaticBreathingCompanion
-            isModal={true}
-            onClose={() => setShowBreathingModal(false)}
+      <Suspense fallback={null}>
+        {/* Somatic Breathing Modal */}
+        {showBreathingModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+            <SomaticBreathingCompanion
+              isModal={true}
+              onClose={() => setShowBreathingModal(false)}
+            />
+          </div>
+        )}
+
+        {/* Life Blueprint Export Modal */}
+        {showBlueprintModal && (
+          <LifeBlueprintExport
+            isOpen={showBlueprintModal}
+            onClose={() => setShowBlueprintModal(false)}
+            user={user}
+            profile={profile}
+            sixteenType={sixteenType}
           />
-        </div>
-      )}
+        )}
 
-      {/* Life Blueprint Export Modal */}
-      <LifeBlueprintExport
-        isOpen={showBlueprintModal}
-        onClose={() => setShowBlueprintModal(false)}
-        user={user}
-        profile={profile}
-        sixteenType={sixteenType}
-      />
+        {/* Atma-Jnana Origin & Philosophy Modal */}
+        {showAtmaModal && (
+          <AtmaJnanaOriginModal
+            isOpen={showAtmaModal}
+            onClose={() => setShowAtmaModal(false)}
+          />
+        )}
 
-      {/* Atma-Jnana Origin & Philosophy Modal */}
-      <AtmaJnanaOriginModal
-        isOpen={showAtmaModal}
-        onClose={() => setShowAtmaModal(false)}
-      />
-
-      {/* Meet the Developer Modal */}
-      <AboutDeveloperModal
-        isOpen={showDevModal}
-        onClose={() => setShowDevModal(false)}
-      />
+        {/* Meet the Developer Modal */}
+        {showDevModal && (
+          <AboutDeveloperModal
+            isOpen={showDevModal}
+            onClose={() => setShowDevModal(false)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 };

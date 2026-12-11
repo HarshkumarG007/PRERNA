@@ -835,6 +835,10 @@
   - **Server-Authenticated Clinical Portal (`ClinicianLogin.tsx`, `src-tauri/src/db/mod.rs`, `src/utils/mockBackend.ts`):** Eliminated the hardcoded `'CLINICIAN-007'` client passcode bypass. Replaced with genuine `authenticate_user` + optional `verify_login_mfa` (6-digit TOTP) flow enforcing `role === 'reviewer' | 'admin'` fail-closed role verification (`logout` on non-reviewer login). Seeded dev-only `demo-reviewer-001` (`clinician` under `#[cfg(debug_assertions)]` / `INITIAL_DEMO_USERS`, excluded from release builds). Verified via `src/tests/clinical/ClinicianLogin.test.tsx` (4 tests).
   - **Real Web Speech Dictation in AI Mentor (`AiMentorChat.tsx`):** Removed the 3-second `setTimeout` hardcoded voice stub and misleading `"Local Processing (Whisper)"` banner. Wired browser `SpeechRecognition` / `webkitSpeechRecognition` with `en-IN` / `hi-IN` language mapping, clean unmount cleanup, and honest dismissible notice when speech recognition is unsupported or denied. Verified via `src/tests/ai/aiMentorVoice.test.tsx` (2 tests).
   - **Verification:** `cargo fmt --all -- --check` passed; `cargo clippy --all-targets -- -D warnings` clean; `cargo test` **60/60 passed**; `npm run lint` (`tsc --noEmit`) clean; Vitest **274/274 tests passed across 56 test files**; `npm run build` clean (`14.26s`).
+- [x] **WP-S-22** Production Bundle & Dynamic Chunk Optimization:
+  - **Lazy Entry & Modal Chunking (`App.tsx`, `Dashboard.tsx`, `AdultDashboard.tsx`, `ParentDashboard.tsx`, `TeenProfileView.tsx`, `WelcomeScreen.tsx`, `AtmaJnanaOriginModal.tsx`, `SelfEvolutionSanctuary.tsx`):** Converted static entry imports (`Dashboard`, `WelcomeScreen`, `PrivateBetaGate`) and shared modal imports (`SomaticBreathingCompanion`, `LifeBlueprintExport`, `AtmaJnanaOriginModal`, `AboutDeveloperModal`) to `React.lazy()` with conditional `<Suspense>` rendering, eliminating all 4 Rollup duplicate static/dynamic import reporter warnings.
+  - **Vendor Chunk Splitting (`vite.config.ts`):** Added dedicated `manualChunks` groups for `vendor-supabase`, `vendor-state` (`zustand`, `zod`), `vendor-markdown` (`react-markdown`, `remark-gfm`), `vendor-qr` (`qrcode`, `jsqr`), and `vendor-tauri`, reducing the main entry chunk from **861.83 kB** (`241.99 kB` gzip) down to **416.94 kB** (`126.97 kB` gzip) with zero `> 600 kB` warnings.
+  - **Verification:** `npm run lint` (`tsc --noEmit`) clean; `npm run build` built cleanly in **8.26s** with zero Rollup chunk warnings; Vitest **274/274 tests passed across 56 test files**.
 
 
 
@@ -846,7 +850,7 @@
 - [x] Crisis resource helpline numbers verified still current (Tele-MANAS 14416, Childline 1098, KIRAN 1800-599-0019, Vandrevala 9999 666 555)
 - [x] `docs/integrity-audit-log.md` audit repeated: grep docs/ for approval/review/certification language (0 unauthorized claims)
 - [x] Pre-deployment regression test suite: **274/274 tests passed across 56 test files** (TypeScript/Vitest) and **60/60 tests passed** (Rust unit, security, and crisis matrix)
-- [x] Production bundle verified: `tsc && vite build` completed with zero errors (built in 12.72s)
+- [x] Production bundle verified: `tsc && vite build` completed with zero errors or chunk warnings (built in 8.26s; main entry `416.94 kB` / `126.97 kB` gzip)
 - [x] Native Android ARM64 Release APK (`PRERNA-v1.2.3-arm64.apk` — 14.04 MB / 14,720,933 bytes, package `com.prerna.sanctuary`) compiled and verified in root directory
 - [x] Official Git tag `v1.2.3` created
 - [x] Staged rollout: Closed Beta cohort testing protected by Supabase Cloud Gatekeeper with single-use device binding & instant URL scrubbing (documented in `docs/supabase-access-gate-setup.md` and `docs/beta-cohort-staged-rollout-dossier.md`)

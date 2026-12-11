@@ -20,10 +20,14 @@ import { useSubscriptionStore } from '../../store/subscriptionStore';
 import { somaticAudio } from '../../utils/audioSynthesis';
 import { resolveSixteenType } from '../../engine/assessment/sixteenPersonalities';
 import { PartnersGateModal } from '../partners/auth/PartnersGateModal';
-import { SomaticBreathingCompanion } from '../growth/SomaticBreathingCompanion';
-import { LifeBlueprintExport } from '../growth/LifeBlueprintExport';
 import { MaslowNeedsCompass } from '../growth/MaslowNeedsCompass';
 
+const SomaticBreathingCompanion = lazy(() =>
+  import('../growth/SomaticBreathingCompanion').then((m) => ({ default: m.SomaticBreathingCompanion }))
+);
+const LifeBlueprintExport = lazy(() =>
+  import('../growth/LifeBlueprintExport').then((m) => ({ default: m.LifeBlueprintExport }))
+);
 const KayaKalpaSanctuary = lazy(() =>
   import('../vitality/KayaKalpaSanctuary').then((m) => ({ default: m.KayaKalpaSanctuary }))
 );
@@ -333,21 +337,27 @@ export const AdultDashboard: React.FC<AdultDashboardProps> = ({
       {/* Somatic Breathing Modal */}
       {showBreathingModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
-          <SomaticBreathingCompanion
-            isModal={true}
-            onClose={() => setShowBreathingModal(false)}
-          />
+          <Suspense fallback={null}>
+            <SomaticBreathingCompanion
+              isModal={true}
+              onClose={() => setShowBreathingModal(false)}
+            />
+          </Suspense>
         </div>
       )}
 
       {/* Life Blueprint PDF Portfolio Modal */}
-      <LifeBlueprintExport
-        isOpen={showBlueprintModal}
-        onClose={() => setShowBlueprintModal(false)}
-        user={user}
-        profile={profile}
-        sixteenType={sixteenType}
-      />
+      {showBlueprintModal && (
+        <Suspense fallback={null}>
+          <LifeBlueprintExport
+            isOpen={showBlueprintModal}
+            onClose={() => setShowBlueprintModal(false)}
+            user={user}
+            profile={profile}
+            sixteenType={sixteenType}
+          />
+        </Suspense>
+      )}
 
     </div>
   );

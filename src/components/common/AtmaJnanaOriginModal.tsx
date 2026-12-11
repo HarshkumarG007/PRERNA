@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Sparkles, Heart, Compass, BookOpen, Quote, Shield, Sun, Award, User, Volume2 } from 'lucide-react';
 import { PrernaEmblem } from './PrernaLogo';
-import { AboutDeveloperModal } from './AboutDeveloperModal';
 import { sovereignVoice } from '../../utils/speechSynthesis';
+
+const AboutDeveloperModal = lazy(() => import('./AboutDeveloperModal').then(m => ({ default: m.AboutDeveloperModal })));
 
 interface AtmaJnanaOriginModalProps {
   isOpen: boolean;
@@ -350,10 +351,14 @@ export const AtmaJnanaOriginModal: React.FC<AtmaJnanaOriginModalProps> = ({ isOp
         </motion.div>
 
         {/* Child Developer Profile Modal */}
-        <AboutDeveloperModal
-          isOpen={showDevModal}
-          onClose={() => setShowDevModal(false)}
-        />
+        {showDevModal && (
+          <Suspense fallback={null}>
+            <AboutDeveloperModal
+              isOpen={showDevModal}
+              onClose={() => setShowDevModal(false)}
+            />
+          </Suspense>
+        )}
       </div>
     </AnimatePresence>
   );

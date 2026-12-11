@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, lazy, Suspense } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   Sparkles, 
@@ -42,10 +42,11 @@ import {
 } from '../../engine/growth/selfEvolutionEngine';
 import { resolveSixteenType } from '../../engine/assessment/sixteenPersonalities';
 import { MaslowNeedsCompass } from './MaslowNeedsCompass';
-import { AtmaJnanaOriginModal } from '../common/AtmaJnanaOriginModal';
-import { AboutDeveloperModal } from '../common/AboutDeveloperModal';
-import { SomaticBreathingCompanion } from './SomaticBreathingCompanion';
-import { LifeBlueprintExport } from './LifeBlueprintExport';
+
+const AtmaJnanaOriginModal = lazy(() => import('../common/AtmaJnanaOriginModal').then(m => ({ default: m.AtmaJnanaOriginModal })));
+const AboutDeveloperModal = lazy(() => import('../common/AboutDeveloperModal').then(m => ({ default: m.AboutDeveloperModal })));
+const SomaticBreathingCompanion = lazy(() => import('./SomaticBreathingCompanion').then(m => ({ default: m.SomaticBreathingCompanion })));
+const LifeBlueprintExport = lazy(() => import('./LifeBlueprintExport').then(m => ({ default: m.LifeBlueprintExport })));
 
 interface SelfEvolutionSanctuaryProps {
   initialTab?: 'mirror' | 'journal' | 'mitigations' | 'needs' | 'origin';
@@ -1937,36 +1938,44 @@ export const SelfEvolutionSanctuary: React.FC<SelfEvolutionSanctuaryProps> = ({
 
       </div>
 
-      {/* Atma-Jnana Interactive Modal */}
-      <AtmaJnanaOriginModal
-        isOpen={showAtmaModal}
-        onClose={() => setShowAtmaModal(false)}
-      />
-
-      {/* Dedicated About Developer Modal */}
-      <AboutDeveloperModal
-        isOpen={showDeveloperModal}
-        onClose={() => setShowDeveloperModal(false)}
-      />
-
-      {/* Somatic Breathing Modal */}
-      {showBreathingModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
-          <SomaticBreathingCompanion
-            isModal={true}
-            onClose={() => setShowBreathingModal(false)}
+      <Suspense fallback={null}>
+        {/* Atma-Jnana Interactive Modal */}
+        {showAtmaModal && (
+          <AtmaJnanaOriginModal
+            isOpen={showAtmaModal}
+            onClose={() => setShowAtmaModal(false)}
           />
-        </div>
-      )}
+        )}
 
-      {/* Life Blueprint Export Modal */}
-      <LifeBlueprintExport
-        isOpen={showBlueprintModal}
-        onClose={() => setShowBlueprintModal(false)}
-        user={user}
-        profile={profile}
-        sixteenType={sixteenType}
-      />
+        {/* Dedicated About Developer Modal */}
+        {showDeveloperModal && (
+          <AboutDeveloperModal
+            isOpen={showDeveloperModal}
+            onClose={() => setShowDeveloperModal(false)}
+          />
+        )}
+
+        {/* Somatic Breathing Modal */}
+        {showBreathingModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+            <SomaticBreathingCompanion
+              isModal={true}
+              onClose={() => setShowBreathingModal(false)}
+            />
+          </div>
+        )}
+
+        {/* Life Blueprint Export Modal */}
+        {showBlueprintModal && (
+          <LifeBlueprintExport
+            isOpen={showBlueprintModal}
+            onClose={() => setShowBlueprintModal(false)}
+            user={user}
+            profile={profile}
+            sixteenType={sixteenType}
+          />
+        )}
+      </Suspense>
     </div>
   );
 };

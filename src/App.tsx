@@ -4,9 +4,7 @@ import { LogOut, HeartHandshake, Menu, X, Lock } from 'lucide-react';
 import { useI18n, LANGUAGE_NAMES, Language } from './engine/localization/i18n';
 
 import { BetaOnboardingNotice } from './components/consent/BetaOnboardingNotice';
-import { Dashboard } from './components/dashboard/Dashboard';
 import { ResourceSurface } from './components/crisis/ResourceSurface';
-import { WelcomeScreen } from './components/welcome/WelcomeScreen';
 import { LoadingScreen } from './components/common/LoadingScreen';
 import { PrernaLogo } from './components/common/PrernaLogo';
 import { SanctuaryFooter } from './components/common/SanctuaryFooter';
@@ -16,10 +14,12 @@ import { deriveSixteenType, resolveSixteenType } from './engine/assessment/sixte
 import { somaticAudio } from './utils/audioSynthesis';
 import { usePartnerStore } from './store/partnerStore';
 import { useAppStore } from './store';
-import { PrivateBetaGate } from './components/gate/PrivateBetaGate';
 import { sovereignSupabase, BetaTokenVerificationResult } from './utils/supabaseClient';
 
 // Lazy-loaded Persona Dashboards & Modular Subsystems
+const Dashboard = lazy(() => import('./components/dashboard/Dashboard').then(m => ({ default: m.Dashboard })));
+const WelcomeScreen = lazy(() => import('./components/welcome/WelcomeScreen').then(m => ({ default: m.WelcomeScreen })));
+const PrivateBetaGate = lazy(() => import('./components/gate/PrivateBetaGate').then(m => ({ default: m.PrivateBetaGate })));
 const AdultDashboard = lazy(() => import('./components/adult/AdultDashboard').then(m => ({ default: m.AdultDashboard })));
 const PartnersDashboard = lazy(() => import('./components/partners/dashboard/PartnersDashboard').then(m => ({ default: m.PartnersDashboard })));
 const ParentDashboard = lazy(() => import('./components/parent/ParentDashboard').then(m => ({ default: m.ParentDashboard })));
@@ -159,11 +159,13 @@ function App() {
   // Closed Pilot Access Gate (Supabase Cloud + Sovereign Verification)
   if (!hasBetaAccess) {
     return (
-      <PrivateBetaGate
-        onAccessGranted={() => {
-          setHasBetaAccess(true);
-        }}
-      />
+      <Suspense fallback={<LoadingScreen />}>
+        <PrivateBetaGate
+          onAccessGranted={() => {
+            setHasBetaAccess(true);
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -173,17 +175,19 @@ function App() {
 
   if (!isAuthenticated || !user) {
     return (
-      <WelcomeScreen
-        onAuthenticated={async (userId) => {
-          if (!useAppStore.getState().isAuthenticated && userId) {
-            try {
-              await login(userId);
-            } catch (err) {
-              console.error('Failed to authenticate session:', err);
+      <Suspense fallback={<LoadingScreen />}>
+        <WelcomeScreen
+          onAuthenticated={async (userId) => {
+            if (!useAppStore.getState().isAuthenticated && userId) {
+              try {
+                await login(userId);
+              } catch (err) {
+                console.error('Failed to authenticate session:', err);
+              }
             }
-          }
-        }}
-      />
+          }}
+        />
+      </Suspense>
     );
   }
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, Brain, Compass, Sparkles, Shield, Database, LogOut, Bell, Link2, Check, ArrowLeft, ArrowRight, QrCode } from 'lucide-react';
@@ -17,8 +17,9 @@ import { BadgeCabinet } from './BadgeCabinet';
 import { ActivityHistoryViewer } from './ActivityHistoryViewer';
 import { SixteenTypeCard } from '../personality/SixteenTypeCard';
 import { resolveSixteenType } from '../../engine/assessment/sixteenPersonalities';
-import { LifeBlueprintExport } from '../growth/LifeBlueprintExport';
 import { TeenPairingQrModal } from '../pairing/TeenPairingQrModal';
+
+const LifeBlueprintExport = lazy(() => import('../growth/LifeBlueprintExport').then(m => ({ default: m.LifeBlueprintExport })));
 import { getStoredPairingRequest } from '../../utils/pairingProtocol';
 import { Printer } from 'lucide-react';
 
@@ -559,13 +560,17 @@ export const TeenProfileView: React.FC = () => {
       </AnimatePresence>
 
       {/* Life Blueprint Export Modal */}
-      <LifeBlueprintExport
-        isOpen={showBlueprintModal}
-        onClose={() => setShowBlueprintModal(false)}
-        user={user}
-        profile={profile}
-        sixteenType={sixteenType}
-      />
+      {showBlueprintModal && (
+        <Suspense fallback={null}>
+          <LifeBlueprintExport
+            isOpen={showBlueprintModal}
+            onClose={() => setShowBlueprintModal(false)}
+            user={user}
+            profile={profile}
+            sixteenType={sixteenType}
+          />
+        </Suspense>
+      )}
 
       {/* Teen Pairing QR & Sync Key Modal */}
       <TeenPairingQrModal

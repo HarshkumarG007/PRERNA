@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowRight, LogIn, ChevronDown, Star, Heart, Brain } from 'lucide-react';
 import { AuthModal } from './AuthModal';
 import { PrernaLogo, PrernaEmblem } from '../common/PrernaLogo';
-import { AtmaJnanaOriginModal } from '../common/AtmaJnanaOriginModal';
 import { InstallPwaPill } from '../common/InstallPwaPill';
+
+const AtmaJnanaOriginModal = lazy(() => import('../common/AtmaJnanaOriginModal').then(m => ({ default: m.AtmaJnanaOriginModal })));
 import { useAppStore } from '../../store';
 
 interface WelcomeScreenProps {
@@ -336,10 +337,14 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onAuthenticated })
       </AnimatePresence>
 
       {/* Atma-Jnana Philosophy & Origin Modal */}
-      <AtmaJnanaOriginModal
-        isOpen={showAtmaModal}
-        onClose={() => setShowAtmaModal(false)}
-      />
+      {showAtmaModal && (
+        <Suspense fallback={null}>
+          <AtmaJnanaOriginModal
+            isOpen={showAtmaModal}
+            onClose={() => setShowAtmaModal(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };
