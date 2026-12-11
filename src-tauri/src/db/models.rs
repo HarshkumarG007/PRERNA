@@ -85,7 +85,7 @@ impl AgeBand {
 }
 
 impl rusqlite::ToSql for AgeBand {
-    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
+    fn to_sql(&self, a: rusqlite::types::Assign<'_>) -> rusqlite::Result<()> {
         let s = match self {
             AgeBand::Teen13To15 => "13-15",
             AgeBand::Teen16To17 => "16-17",
@@ -94,7 +94,7 @@ impl rusqlite::ToSql for AgeBand {
             AgeBand::Adult19To22 => "19-22",
             AgeBand::Unknown => "13-15",
         };
-        Ok(rusqlite::types::ToSqlOutput::from(s))
+        s.to_sql(a)
     }
 }
 
