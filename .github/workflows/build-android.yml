@@ -27,6 +27,11 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
 
@@ -89,7 +94,11 @@ jobs:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: |
-          npx tauri android build --apk --aab --target aarch64 --ci
+          npx tauri android build --apk --aab --target aarch64 --ci || {
+            echo "Retrying Android build once after transient Gradle/Maven network failure..."
+            sleep 15
+            npx tauri android build --apk --aab --target aarch64 --ci
+          }
 
       - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4
