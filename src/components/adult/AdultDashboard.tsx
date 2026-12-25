@@ -34,13 +34,16 @@ const KayaKalpaSanctuary = lazy(() =>
 const SelfEvolutionSanctuary = lazy(() =>
   import('../growth/SelfEvolutionSanctuary').then((m) => ({ default: m.SelfEvolutionSanctuary }))
 );
+const TeacherVitalityCorner = lazy(() =>
+  import('../school/TeacherVitalityCorner').then((m) => ({ default: m.TeacherVitalityCorner }))
+);
 
 interface AdultDashboardProps {
   onEnterPartners: () => void;
   onSwitchPersona: () => void;
 }
 
-type AdultTab = 'overview' | 'maslow' | 'vitality' | 'evolution';
+type AdultTab = 'overview' | 'maslow' | 'vitality' | 'evolution' | 'teacher';
 
 export const AdultDashboard: React.FC<AdultDashboardProps> = ({
   onEnterPartners,
@@ -137,6 +140,7 @@ export const AdultDashboard: React.FC<AdultDashboardProps> = ({
           { id: 'maslow', label: "Maslow's Needs Compass", icon: <Compass size={15} /> },
           { id: 'vitality', label: 'Kaya Kalpa Vitality Lab', icon: <Activity size={15} /> },
           { id: 'evolution', label: 'Swadharma & Journal', icon: <BookOpen size={15} /> },
+          { id: 'teacher', label: 'For Teachers (4-Min Desk)', icon: <Sparkles size={15} /> },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -324,6 +328,13 @@ export const AdultDashboard: React.FC<AdultDashboardProps> = ({
       {activeTab === 'evolution' && (
         <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">Loading Swadharma & Evolution Journal...</div>}>
           <SelfEvolutionSanctuary initialTab="journal" />
+        </Suspense>
+      )}
+
+      {/* Standalone Private Educator Sanctuary for Adult Teachers */}
+      {activeTab === 'teacher' && (
+        <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">Loading PRERNA for Teachers Sanctuary...</div>}>
+          <TeacherVitalityCorner />
         </Suspense>
       )}
 

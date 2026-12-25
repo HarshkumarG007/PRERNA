@@ -98,7 +98,7 @@ export const RoleSelection: React.FC<RoleSelectionProps> = ({
           </div>
           <h2 className="text-2xl sm:text-3xl font-black text-slate-900 mb-2 tracking-tight">I'm an Educator</h2>
           <p className="text-slate-500 font-medium text-xs sm:text-sm max-w-xs">
-            Anonymized cohort analytics and systemic wellbeing alerts.
+            4-min classroom support for teachers, vitality &amp; zero-PII school wellbeing.
           </p>
         </div>
       </motion.div>

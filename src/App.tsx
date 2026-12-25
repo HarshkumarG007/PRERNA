@@ -24,6 +24,7 @@ const AdultDashboard = lazy(() => import('./components/adult/AdultDashboard').th
 const PartnersDashboard = lazy(() => import('./components/partners/dashboard/PartnersDashboard').then(m => ({ default: m.PartnersDashboard })));
 const ParentDashboard = lazy(() => import('./components/parent/ParentDashboard').then(m => ({ default: m.ParentDashboard })));
 const SchoolDashboard = lazy(() => import('./components/school/SchoolDashboard').then(m => ({ default: m.SchoolDashboard })));
+const TeacherVitalityCorner = lazy(() => import('./components/school/TeacherVitalityCorner').then(m => ({ default: m.TeacherVitalityCorner })));
 const RoleSelection = lazy(() => import('./components/onboarding/RoleSelection').then(m => ({ default: m.RoleSelection })));
 const ParentLinking = lazy(() => import('./components/onboarding/ParentLinking').then(m => ({ default: m.ParentLinking })));
 const SelfDiscoveryJourney = lazy(() => import('./components/assessment/SelfDiscoveryJourney').then(m => ({ default: m.SelfDiscoveryJourney })));
@@ -499,7 +500,7 @@ function App() {
                 <PrernaLogo variant="compact" size="sm" />
               </Link>
               <span className="text-xs uppercase font-extrabold tracking-widest px-2.5 py-1 rounded-full bg-slate-100 text-slate-800 border border-slate-200">
-                School Analytics
+                School &amp; Teacher Sanctuary
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -534,7 +535,10 @@ function App() {
         </header>
         <main className="flex-grow">
           <Suspense fallback={<SanctuaryLoader />}>
-            <SchoolDashboard onSwitchPersona={() => setShowPersonaModal(true)} />
+            <SchoolDashboard
+              initialTab={window.location.pathname === '/teacher' ? 'teacher_vitality' : 'flourishing'}
+              onSwitchPersona={() => setShowPersonaModal(true)}
+            />
           </Suspense>
         </main>
         <SanctuaryFooter 
@@ -975,6 +979,13 @@ function App() {
           } />
           <Route path="/parent-dash" element={user.role === 'parent' ? <ParentDashboard onExit={() => window.location.href='/'} /> : <Navigate to="/" replace />} />
           <Route path="/school-dash" element={user.role === 'educator' ? <SchoolDashboard /> : <Navigate to="/" replace />} />
+          <Route path="/teacher" element={
+            (user.role === 'educator' || user.role === 'adult' || user.ageRange === '18+') ? (
+              <div className="max-w-7xl mx-auto p-4 sm:p-6 md:p-10"><TeacherVitalityCorner /></div>
+            ) : (
+              <Navigate to="/" replace />
+            )
+          } />
           <Route path="/clinician-portal" element={
             !clinicianAuthed ? 
               <ClinicianLogin onSuccess={() => setClinicianAuthed(true)} /> : 

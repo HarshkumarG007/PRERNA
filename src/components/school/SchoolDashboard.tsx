@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, lazy, Suspense } from 'react';
 import { motion } from 'framer-motion';
 import { 
   Users, 
@@ -14,8 +14,11 @@ import {
   Building2
 } from 'lucide-react';
 import { CohortAnalytics } from './CohortAnalytics';
-import { TeacherVitalityCorner } from './TeacherVitalityCorner';
 import { InstitutionalCareHub } from './InstitutionalCareHub';
+
+const TeacherVitalityCorner = lazy(() =>
+  import('./TeacherVitalityCorner').then((m) => ({ default: m.TeacherVitalityCorner }))
+);
 import { InstitutionalAdminPortal } from './InstitutionalAdminPortal';
 import { ClassroomSanctuaryModal } from './ClassroomSanctuaryModal';
 import { CounselorPlaybookModal } from './CounselorPlaybookModal';
@@ -26,10 +29,14 @@ import { somaticAudio } from '../../utils/audioSynthesis';
 
 interface SchoolDashboardProps {
   onSwitchPersona?: () => void;
+  initialTab?: 'flourishing' | 'care' | 'teacher_vitality' | 'admin_provisioning';
 }
 
-export const SchoolDashboard: React.FC<SchoolDashboardProps> = ({ onSwitchPersona }) => {
-  const [activeTab, setActiveTab] = useState<'flourishing' | 'care' | 'teacher_vitality' | 'admin_provisioning'>('flourishing');
+export const SchoolDashboard: React.FC<SchoolDashboardProps> = ({
+  onSwitchPersona,
+  initialTab = 'flourishing',
+}) => {
+  const [activeTab, setActiveTab] = useState<'flourishing' | 'care' | 'teacher_vitality' | 'admin_provisioning'>(initialTab);
   const [showLicensingModal, setShowLicensingModal] = useState(false);
   const [showClassroomSanctuary, setShowClassroomSanctuary] = useState(false);
   const [selectedPlaybookId, setSelectedPlaybookId] = useState<string | null>(null);
@@ -109,6 +116,17 @@ export const SchoolDashboard: React.FC<SchoolDashboardProps> = ({ onSwitchPerson
                     ? 'Campus License Active'
                     : `Pilot: ${schoolPilotDaysRemaining}d remaining`}
                 </span>
+              </button>
+              <button
+                onClick={() => {
+                  somaticAudio.playSoftChime();
+                  setActiveTab('teacher_vitality');
+                }}
+                className="px-5 py-3 rounded-2xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-md"
+                title="Open Private 4-Minute Teacher Incident Desk & Vitality Sanctuary"
+              >
+                <Coffee size={16} className="text-amber-200" />
+                <span>4-Min Teacher Assist</span>
               </button>
               <button
                 onClick={() => {
@@ -216,7 +234,7 @@ export const SchoolDashboard: React.FC<SchoolDashboardProps> = ({ onSwitchPerson
             }`}
           >
             <Coffee size={16} />
-            <span>Teacher & Educator Vitality Corner</span>
+            <span>PRERNA for Teachers &amp; Vitality</span>
           </button>
 
           <button
@@ -298,7 +316,9 @@ export const SchoolDashboard: React.FC<SchoolDashboardProps> = ({ onSwitchPerson
           )}
 
           {activeTab === 'teacher_vitality' && (
-            <TeacherVitalityCorner />
+            <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">Loading Educator &amp; Teacher Sanctuary...</div>}>
+              <TeacherVitalityCorner />
+            </Suspense>
           )}
 
           {activeTab === 'admin_provisioning' && (

@@ -95,4 +95,17 @@ describe('InstitutionalAdminPortal Component', () => {
 
     expect(screen.getAllByRole('button', { name: /claimed/i }).length).toBeGreaterThan(0);
   });
+
+  it('provisions zero-PII Faculty / Teacher Access Codes with Principal Confidentiality notice', async () => {
+    render(<InstitutionalAdminPortal />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Faculty \/ Teachers/i }));
+    expect(screen.getByText(/Teacher Confidentiality Clause/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Generate Faculty Codes/i }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/PRERNA-STAFF-AllFaculty-/i).length).toBeGreaterThan(0);
+    });
+  });
 });

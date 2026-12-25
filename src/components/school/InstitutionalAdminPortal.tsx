@@ -29,6 +29,11 @@ interface StudentToken {
 export const InstitutionalAdminPortal: React.FC = () => {
   const { schoolLicense } = useSubscriptionStore();
   
+  // Audience mode: Student cohort tokens vs Faculty/Teacher zero-PII join codes
+  const [audienceMode, setAudienceMode] = useState<'students' | 'teachers'>('students');
+  const [facultyWing, setFacultyWing] = useState('All Faculty');
+  const [facultyCount, setFacultyCount] = useState<number>(20);
+
   // Batch generator state
   const [grade, setGrade] = useState('Grade 9');
   const [section, setSection] = useState('Section A');
@@ -52,16 +57,21 @@ export const InstitutionalAdminPortal: React.FC = () => {
 
   const handleGenerateBatch = () => {
     somaticAudio.playStarBeaconChime();
-    const prefix = `${grade.replace(' ', '')}-${section.replace(' ', '')}`;
+    const isFaculty = audienceMode === 'teachers';
+    const count = isFaculty ? facultyCount : studentCount;
+    const label = isFaculty ? facultyWing : `${grade} - ${section}`;
+    const prefix = isFaculty
+      ? `STAFF-${facultyWing.replace(/\s+/g, '')}`
+      : `${grade.replace(' ', '')}-${section.replace(' ', '')}`;
     const newTokens: StudentToken[] = [];
     
-    for (let i = 1; i <= studentCount; i++) {
+    for (let i = 1; i <= count; i++) {
       const paddedNum = String(i).padStart(3, '0');
       const randomHex = getSecureRandomString(4);
       newTokens.push({
         id: `tok_${Date.now()}_${i}`,
         token: `PRERNA-${prefix}-${paddedNum}-${randomHex}`,
-        gradeSection: `${grade} - ${section}`,
+        gradeSection: label,
         status: 'available',
         createdAt: new Date().toISOString()
       });
@@ -103,14 +113,17 @@ export const InstitutionalAdminPortal: React.FC = () => {
 
   const handleDownloadCsv = () => {
     somaticAudio.playSoftChime();
+    const isFaculty = audienceMode === 'teachers';
     const csvRows = [
-      ['Pseudonymous ID', 'Class Section', 'Status', 'Activation Guide', 'DPDP Compliance Notice'],
+      ['Pseudonymous ID', isFaculty ? 'Faculty Wing' : 'Class Section', 'Status', 'Activation Guide', 'DPDP Compliance Notice'],
       ...generatedTokens.map(t => [
         t.token,
         t.gradeSection,
         t.status,
-        'Enter token on initial PRERNA launch screen',
-        'Section 9 DPDP Act 2023 - Zero Student PII collected or stored'
+        isFaculty
+          ? 'Open PRERNA -> Educator / Teacher Sanctuary'
+          : 'Enter token on initial PRERNA launch screen',
+        'Section 9 DPDP Act 2023 - Zero Individual PII collected or stored'
       ])
     ];
 
@@ -118,7 +131,12 @@ export const InstitutionalAdminPortal: React.FC = () => {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `PRERNA_Student_Tokens_${grade.replace(' ', '_')}_${section.replace(' ', '_')}.csv`);
+    link.setAttribute(
+      "download",
+      isFaculty
+        ? `PRERNA_Faculty_Codes_${facultyWing.replace(/\s+/g, '_')}.csv`
+        : `PRERNA_Student_Tokens_${grade.replace(' ', '_')}_${section.replace(' ', '_')}.csv`
+    );
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -269,67 +287,139 @@ Institutional Guide for Adolescent Psychometric Discovery, Psychological Safety 
               <span>Batch Anonymized Token Provisioner</span>
             </h3>
             <p className="text-xs text-slate-500 mt-1">
-              Generate zero-PII onboarding tokens for entire classrooms. Students pair without disclosing names, emails, or phone numbers.
+              {audienceMode === 'students'
+                ? 'Generate zero-PII onboarding tokens for entire classrooms. Students pair without disclosing names, emails, or phone numbers.'
+                : 'Issue pseudonymous school join codes for teachers to unlock PRERNA for Teachers (4-min classroom line). Principals never view teacher chats.'}
             </p>
+          </div>
+
+          <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => setAudienceMode('students')}
+              className={`px-3 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                audienceMode === 'students' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Student Cohorts
+            </button>
+            <button
+              type="button"
+              onClick={() => setAudienceMode('teachers')}
+              className={`px-3 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                audienceMode === 'teachers' ? 'bg-teal-700 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Faculty / Teachers
+            </button>
           </div>
         </div>
 
         {/* Generator Controls */}
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 p-5 bg-slate-50 rounded-2xl border border-slate-200/70">
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">Grade</label>
-            <select
-              value={grade}
-              onChange={(e) => setGrade(e.target.value)}
-              className="w-full text-xs font-bold px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              <option value="Grade 8">Grade 8</option>
-              <option value="Grade 9">Grade 9</option>
-              <option value="Grade 10">Grade 10</option>
-              <option value="Grade 11">Grade 11</option>
-              <option value="Grade 12">Grade 12</option>
-            </select>
-          </div>
+        {audienceMode === 'students' ? (
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 p-5 bg-slate-50 rounded-2xl border border-slate-200/70">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Grade</label>
+              <select
+                value={grade}
+                onChange={(e) => setGrade(e.target.value)}
+                className="w-full text-xs font-bold px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                <option value="Grade 8">Grade 8</option>
+                <option value="Grade 9">Grade 9</option>
+                <option value="Grade 10">Grade 10</option>
+                <option value="Grade 11">Grade 11</option>
+                <option value="Grade 12">Grade 12</option>
+              </select>
+            </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">Section</label>
-            <select
-              value={section}
-              onChange={(e) => setSection(e.target.value)}
-              className="w-full text-xs font-bold px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              <option value="Section A">Section A</option>
-              <option value="Section B">Section B</option>
-              <option value="Section C">Section C</option>
-              <option value="Section D">Section D</option>
-              <option value="Science">Science Cohort</option>
-              <option value="Commerce">Commerce Cohort</option>
-              <option value="Humanities">Humanities Cohort</option>
-            </select>
-          </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Section</label>
+              <select
+                value={section}
+                onChange={(e) => setSection(e.target.value)}
+                className="w-full text-xs font-bold px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                <option value="Section A">Section A</option>
+                <option value="Section B">Section B</option>
+                <option value="Section C">Section C</option>
+                <option value="Section D">Section D</option>
+                <option value="Science">Science Cohort</option>
+                <option value="Commerce">Commerce Cohort</option>
+                <option value="Humanities">Humanities Cohort</option>
+              </select>
+            </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">Number of Students</label>
-            <input
-              type="number"
-              min={5}
-              max={100}
-              value={studentCount}
-              onChange={(e) => setStudentCount(Math.max(5, Math.min(100, parseInt(e.target.value) || 5)))}
-              className="w-full text-xs font-bold px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-          </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Number of Students</label>
+              <input
+                type="number"
+                min={5}
+                max={100}
+                value={studentCount}
+                onChange={(e) => setStudentCount(Math.max(5, Math.min(100, parseInt(e.target.value) || 5)))}
+                className="w-full text-xs font-bold px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
 
-          <div className="flex items-end">
-            <button
-              onClick={handleGenerateBatch}
-              className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs"
-            >
-              <Sparkles size={14} />
-              <span>Generate Tokens</span>
-            </button>
+            <div className="flex items-end">
+              <button
+                onClick={handleGenerateBatch}
+                className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+              >
+                <Sparkles size={14} />
+                <span>Generate Tokens</span>
+              </button>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-5 bg-teal-50/50 rounded-2xl border border-teal-200/80">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Faculty Wing / Team</label>
+                <select
+                  value={facultyWing}
+                  onChange={(e) => setFacultyWing(e.target.value)}
+                  className="w-full text-xs font-bold px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600"
+                >
+                  <option value="All Faculty">All Faculty</option>
+                  <option value="Primary Wing">Primary Wing (1–5)</option>
+                  <option value="Middle Wing">Middle Wing (6–8)</option>
+                  <option value="Secondary Wing">Secondary Wing (9–12)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Number of Teacher Codes</label>
+                <input
+                  type="number"
+                  min={5}
+                  max={100}
+                  value={facultyCount}
+                  onChange={(e) => setFacultyCount(Math.max(5, Math.min(100, parseInt(e.target.value) || 5)))}
+                  className="w-full text-xs font-bold px-3 py-2 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-600"
+                />
+              </div>
+
+              <div className="flex items-end">
+                <button
+                  onClick={handleGenerateBatch}
+                  className="w-full py-2.5 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                >
+                  <Sparkles size={14} />
+                  <span>Generate Faculty Codes</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-950 flex items-center gap-2">
+              <ShieldCheck size={16} className="text-emerald-700 flex-shrink-0" />
+              <span>
+                <strong>Teacher Confidentiality Clause:</strong> Distributing faculty codes does not grant Principal or Admin access to any teacher conversation, usage check, or incident log. Aggregates stay hidden below <strong>10 active teachers &amp; 5 incidents</strong>.
+              </span>
+            </div>
+          </div>
+        )}
 
         {/* Generated Tokens Table */}
         {generatedTokens.length > 0 && (
@@ -337,7 +427,7 @@ Institutional Guide for Adolescent Psychometric Discovery, Psychological Safety 
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div>
                 <span className="text-xs font-bold text-slate-800">
-                  {grade} - {section} ({generatedTokens.length} Tokens Provisioned)
+                  {audienceMode === 'teachers' ? facultyWing : `${grade} - ${section}`} ({generatedTokens.length} Tokens Provisioned)
                 </span>
                 <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-0.5">
                   <span className="font-semibold text-emerald-700">
@@ -371,7 +461,7 @@ Institutional Guide for Adolescent Psychometric Discovery, Psychological Safety 
                   <tr>
                     <th className="py-2.5 px-4 font-bold text-slate-600">#</th>
                     <th className="py-2.5 px-4 font-bold text-slate-600">Pseudonymous Activation Token</th>
-                    <th className="py-2.5 px-4 font-bold text-slate-600">Class Section</th>
+                    <th className="py-2.5 px-4 font-bold text-slate-600">{audienceMode === 'teachers' ? 'Faculty Wing' : 'Class Section'}</th>
                     <th className="py-2.5 px-4 font-bold text-slate-600">Status</th>
                     <th className="py-2.5 px-4 font-bold text-slate-600">Action</th>
                   </tr>
@@ -427,8 +517,8 @@ Institutional Guide for Adolescent Psychometric Discovery, Psychological Safety 
         isOpen={showHandoutModal}
         onClose={() => setShowHandoutModal(false)}
         tokens={generatedTokens}
-        grade={grade}
-        section={section}
+        grade={audienceMode === 'teachers' ? 'Faculty' : grade}
+        section={audienceMode === 'teachers' ? facultyWing : section}
       />
 
       {/* Differential Privacy $k \ge 5$ Guarantee Explainer */}

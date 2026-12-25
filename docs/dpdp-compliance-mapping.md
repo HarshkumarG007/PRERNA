@@ -46,3 +46,12 @@ This document maps the non-negotiable requirements of the DPDP Act (specifically
 - `src/components/dashboard/SharedDashboardView.tsx`: Guarantees that the Parent and the Teen see the exact same trait profiles and activity history.
 - `src/components/settings/DataExport.tsx`: Self-service tool generating a JSON blob of all local data.
 - `src/components/settings/DataDelete.tsx`: Direct self-service wipe of the local SQLite database.
+
+## 6. Educator Sanctuary & Principal Confidentiality Firewall (PRERNA for Teachers)
+
+**Requirement**: Support for school teachers must provide clear purpose limitation, explicit consent, rapid erasure (Section 12), and strict isolation so school management/principals cannot monitor individual staff members.
+
+**Implementation**:
+- `src/components/school/TeacherIncidentAssistant.tsx`: Enforces bilingual English/Hindi *"What Your Principal Can & Cannot See"* consent notice prior to intake, plus auto-clear (`0`/`7`/`30` days), pause (`STOP`), and instant 1-click erasure (`DELETE ME`).
+- `src/engine/teacher/teacherWellEngine.ts`: Redacts phone numbers, emails, and colleague/principal titles (`redactTeacherIdentifiers`), routes acute crisis (`112` / `14416`) and child safeguarding (`Childline 1098` / pending POCSO legal review) deterministically without generative advice, isolates local vault keys (`TEACHER_VAULT_KEYS`) from `InstitutionalAdminPortal`, and suppresses institutional teacher aggregates unless active teachers `>= 10`, incidents `>= 5`, and cells `>= 5` (`canReleaseTeacherAggregate`).
+- `src/components/school/InstitutionalAdminPortal.tsx`: Supports zero-PII `PRERNA-STAFF-*` faculty access code provisioning without linking codes to staff identities.

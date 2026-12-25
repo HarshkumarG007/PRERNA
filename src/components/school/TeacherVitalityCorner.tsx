@@ -1,18 +1,63 @@
-import React, { useState } from 'react';
-import { 
-  Wind, 
-  ShieldCheck, 
-  Coffee, 
-  Volume2, 
-  BookOpen, 
-  CheckCircle2
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  Wind,
+  ShieldCheck,
+  Coffee,
+  Volume2,
+  BookOpen,
+  CheckCircle2,
+  Timer,
+  Play,
+  Pause,
+  RotateCcw,
 } from 'lucide-react';
 import { somaticAudio } from '../../utils/audioSynthesis';
+import { TEACHER_VAULT_KEYS } from '../../engine/teacher/teacherWellEngine';
+import { TeacherIncidentAssistant } from './TeacherIncidentAssistant';
+
+const getTodayDrillKey = (): string => {
+  const isoDay = new Date().toISOString().split('T')[0];
+  return `${TEACHER_VAULT_KEYS.DRILLS_PREFIX}${isoDay}`;
+};
 
 export const TeacherVitalityCorner: React.FC = () => {
   const [bellActive, setBellActive] = useState(false);
-  const [completedDrills, setCompletedDrills] = useState<string[]>([]);
+  const [completedDrills, setCompletedDrills] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(getTodayDrillKey());
+      return saved ? (JSON.parse(saved) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [selectedTip, setSelectedTip] = useState<number | null>(0);
+
+  // 4-minute free-period decompression timer (240 seconds)
+  const [timerSeconds, setTimerSeconds] = useState<number>(240);
+  const [timerRunning, setTimerRunning] = useState<boolean>(false);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    if (!timerRunning) {
+      if (timerRef.current) clearInterval(timerRef.current);
+      return;
+    }
+
+    timerRef.current = setInterval(() => {
+      setTimerSeconds((prev) => {
+        if (prev <= 1) {
+          setTimerRunning(false);
+          somaticAudio.playSingingBowl(432, 3.5);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, [timerRunning]);
 
   const handlePlayBell = () => {
     somaticAudio.playSingingBowl(432, 4.5);
@@ -22,9 +67,21 @@ export const TeacherVitalityCorner: React.FC = () => {
 
   const toggleDrill = (id: string) => {
     somaticAudio.playSoftChime();
-    setCompletedDrills(prev => 
-      prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
-    );
+    setCompletedDrills((prev) => {
+      const updated = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
+      try {
+        localStorage.setItem(getTodayDrillKey(), JSON.stringify(updated));
+      } catch {
+        // ignore storage quota errors
+      }
+      return updated;
+    });
+  };
+
+  const formatTimer = (secs: number) => {
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    return `${mins}:${String(rem).padStart(2, '0')}`;
   };
 
   const PEDAGOGY_TIPS = [
@@ -57,9 +114,9 @@ export const TeacherVitalityCorner: React.FC = () => {
           <div className="space-y-2 max-w-2xl">
             <div className="flex items-center gap-2">
               <span className="text-[10px] font-black uppercase tracking-wider px-3 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
-                गुरु स्वास्थ्य एवं विश्राम • Educator Vitality
+                गुरु स्वास्थ्य एवं विश्राम • Educator Sanctuary
               </span>
-              <span className="text-xs text-slate-500 font-medium">Sant Kabir & Tagore Wisdom</span>
+              <span className="text-xs text-slate-500 font-medium">Sant Kabir &amp; Tagore Wisdom</span>
             </div>
             <h3 className="text-2xl md:text-3xl font-black text-slate-900 tracking-tight">
               Honoring the Light of the Teacher
@@ -69,16 +126,46 @@ export const TeacherVitalityCorner: React.FC = () => {
             </p>
           </div>
 
-          <button
-            onClick={handlePlayBell}
-            disabled={bellActive}
-            className="px-6 py-4 rounded-2xl bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 text-white font-bold text-xs sm:text-sm flex items-center gap-2.5 transition-all shadow-md shadow-amber-500/20 cursor-pointer disabled:opacity-75 flex-shrink-0"
-          >
-            {bellActive ? <Volume2 size={18} className="animate-pulse" /> : <Wind size={18} />}
-            <span>{bellActive ? '432 Hz Resonating...' : 'Ring 432 Hz Mindful Bell'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-3 flex-shrink-0">
+            {/* 4-Minute Period-Break Breath Timer */}
+            <div className="px-4 py-3 rounded-2xl bg-white/90 border border-amber-200 shadow-xs flex items-center gap-3">
+              <Timer size={18} className="text-amber-700" />
+              <div>
+                <div className="text-[10px] font-bold uppercase text-slate-400">4-Min Period Reset</div>
+                <div className="text-base font-black font-mono text-slate-900">{formatTimer(timerSeconds)}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTimerRunning(!timerRunning)}
+                aria-label={timerRunning ? 'Pause period timer' : 'Start period timer'}
+                className="p-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 cursor-pointer"
+              >
+                {timerRunning ? <Pause size={14} /> : <Play size={14} />}
+              </button>
+              <button
+                type="button"
+                onClick={() => { setTimerRunning(false); setTimerSeconds(240); }}
+                aria-label="Reset period timer"
+                className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+              >
+                <RotateCcw size={14} />
+              </button>
+            </div>
+
+            <button
+              onClick={handlePlayBell}
+              disabled={bellActive}
+              className="px-6 py-4 rounded-2xl bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 text-white font-bold text-xs sm:text-sm flex items-center gap-2.5 transition-all shadow-md shadow-amber-500/20 cursor-pointer disabled:opacity-75 flex-shrink-0"
+            >
+              {bellActive ? <Volume2 size={18} className="animate-pulse" /> : <Wind size={18} />}
+              <span>{bellActive ? '432 Hz Resonating...' : 'Ring 432 Hz Mindful Bell'}</span>
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* TeacherWell 4-Minute Classroom Incident Line & Curated Tactic Library */}
+      <TeacherIncidentAssistant onTriggerBell={handlePlayBell} />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         
@@ -122,12 +209,17 @@ export const TeacherVitalityCorner: React.FC = () => {
           </div>
         </div>
 
-        {/* Right Col: Daily Educator Decompression Drills */}
+        {/* Right Col: Persisted Daily Educator Decompression Drills */}
         <div className="space-y-4">
           <div className="p-6 rounded-3xl bg-white border border-slate-200/80 shadow-xs space-y-4">
-            <div className="flex items-center gap-2 text-slate-900 font-black text-sm">
-              <Coffee size={18} className="text-amber-600" />
-              <span>Educator Self-Care Drills</span>
+            <div className="flex items-center justify-between gap-2 text-slate-900 font-black text-sm">
+              <div className="flex items-center gap-2">
+                <Coffee size={18} className="text-amber-600" />
+                <span>Educator Self-Care Drills</span>
+              </div>
+              <span className="text-[11px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
+                {completedDrills.length}/4 Today
+              </span>
             </div>
 
             <div className="space-y-2.5">
@@ -166,7 +258,7 @@ export const TeacherVitalityCorner: React.FC = () => {
 
             <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200 flex items-center gap-2 text-[11px] text-emerald-950">
               <ShieldCheck size={16} className="text-emerald-700 flex-shrink-0" />
-              <span>100% Private local self-care. Not shared with school management.</span>
+              <span>100% Private local self-care. Saved only on this device; never visible to school management.</span>
             </div>
           </div>
         </div>

@@ -35,6 +35,12 @@ describe('School & Educator Modernization Components (Phase 7-24)', () => {
       }
       expect(screen.getByText(/Educator Self-Care Drills/i)).toBeInTheDocument();
     });
+    it('renders embedded PRERNA for Teachers / TeacherWell incident boundary inside Educator Sanctuary', () => {
+      render(<TeacherVitalityCorner />);
+
+      expect(screen.getByText(/4-Minute Classroom Incident Line & Tactic Library/i)).toBeInTheDocument();
+      expect(screen.getByText(/Zero Principal Access/i)).toBeInTheDocument();
+    });
   });
 
   describe('InstitutionalCareHub', () => {
