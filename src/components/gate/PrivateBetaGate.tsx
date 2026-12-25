@@ -34,13 +34,23 @@ export const PrivateBetaGate: React.FC<PrivateBetaGateProps> = ({ onAccessGrante
         return null;
       };
 
-      const magicToken = getParam('invite') || getParam('access') || getParam('code');
-      if (magicToken) {
-        // Anti-Leak Defense: Scrub token from address bar immediately to prevent copying or forwarding leaks
+      const pendingSchoolCode = getParam('school_code');
+      const magicToken = getParam('invite') || getParam('access') || getParam('code') || getParam('token');
+
+      if (pendingSchoolCode || magicToken) {
+        if (pendingSchoolCode) {
+          try {
+            localStorage.setItem('prerna_pending_school_code', pendingSchoolCode.trim());
+          } catch { /* ignore storage errors */ }
+        }
+        // Anti-Leak Defense: Scrub tokens from address bar immediately to prevent copying or forwarding leaks
         if (typeof window !== 'undefined' && window.history && window.history.replaceState) {
           const cleanUrl = window.location.origin + window.location.pathname + (window.location.hash ? window.location.hash.split('?')[0] : '');
           window.history.replaceState(null, '', cleanUrl);
         }
+      }
+
+      if (magicToken) {
         setTokenInput(magicToken);
         handleVerify(magicToken);
       }

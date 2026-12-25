@@ -235,6 +235,25 @@ pub fn run() {
             // School Integration
             school_api::generate_school_report,
             school_api::get_school_students,
+            school_api::list_school_tokens,
+            school_api::provision_school_tokens,
+            school_api::toggle_school_token_status,
+            school_api::redeem_school_join_code,
+            school_api::list_counselor_notes,
+            school_api::add_counselor_note,
+            school_api::delete_counselor_note,
+            school_api::list_risk_deployments,
+            school_api::set_risk_deployment,
+            school_api::list_school_tactics,
+            school_api::add_school_tactic,
+            school_api::delete_school_tactic,
+            school_api::submit_teacher_escalation,
+            school_api::list_teacher_escalations,
+            school_api::open_teacher_escalation_thread,
+            school_api::claim_teacher_escalation,
+            school_api::close_teacher_escalation,
+            school_api::get_gated_teacher_digest,
+            school_api::get_school_dashboard_metrics,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

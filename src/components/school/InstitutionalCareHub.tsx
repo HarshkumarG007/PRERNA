@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   Users, 
   PhoneCall, 
@@ -11,6 +11,13 @@ import {
 } from 'lucide-react';
 import { somaticAudio } from '../../utils/audioSynthesis';
 import { CounselorPlaybookModal } from './CounselorPlaybookModal';
+import {
+  addCounselorNote,
+  deleteCounselorNote,
+  listCounselorNotes,
+  listRiskDeployments,
+  setRiskDeployment,
+} from '../../services/schoolService';
 
 interface SystemicRiskItem {
   id: string;
@@ -32,7 +39,11 @@ interface CounselorNote {
   content: string;
 }
 
-export const InstitutionalCareHub: React.FC = () => {
+interface InstitutionalCareHubProps {
+  onDataChanged?: () => void;
+}
+
+export const InstitutionalCareHub: React.FC<InstitutionalCareHubProps> = ({ onDataChanged }) => {
   const [risks, setRisks] = useState<SystemicRiskItem[]>([
     {
       id: 'r_1',
@@ -76,7 +87,19 @@ export const InstitutionalCareHub: React.FC = () => {
   const [notes, setNotes] = useState<CounselorNote[]>(() => {
     try {
       const saved = localStorage.getItem('prerna_counselor_notes');
-      return saved ? JSON.parse(saved) : [
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.map((n: any) => ({
+            id: String(n.id),
+            timestamp: String(n.timestamp || String(n.created_at || '').replace('T', ' ').substring(0, 16) || '2026-11-02 09:30'),
+            cohort: String(n.cohort || n.cohort_label || 'Whole School Cohort'),
+            tag: String(n.tag || n.category || 'Pastoral Care'),
+            content: String(n.content || ''),
+          }));
+        }
+      }
+      return [
         {
           id: 'note_demo_1',
           timestamp: '2026-11-02 09:30',
@@ -97,13 +120,57 @@ export const InstitutionalCareHub: React.FC = () => {
     }
   });
 
+  useEffect(() => {
+    let mounted = true;
+    listRiskDeployments()
+      .then((deployments) => {
+        if (!mounted || !Array.isArray(deployments) || deployments.length === 0) return;
+        const map = new Map(deployments.map((d) => [d.risk_id, d.is_deployed]));
+        setRisks((prev) =>
+          prev.map((r) => (map.has(r.id) ? { ...r, isDeployed: Boolean(map.get(r.id)) } : r))
+        );
+      })
+      .catch(() => {});
+
+    listCounselorNotes()
+      .then((remoteNotes) => {
+        if (!mounted || !Array.isArray(remoteNotes) || remoteNotes.length === 0) return;
+        setNotes(
+          remoteNotes.map((n) => ({
+            id: n.id,
+            timestamp: n.created_at.replace('T', ' ').substring(0, 16),
+            cohort: n.cohort_label,
+            tag: n.category,
+            content: n.content,
+          }))
+        );
+      })
+      .catch(() => {});
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   const [newNoteCohort, setNewNoteCohort] = useState('Grade 10 Cohort');
   const [newNoteTag, setNewNoteTag] = useState('Pastoral Care');
   const [newNoteContent, setNewNoteContent] = useState('');
 
   const handleToggleDeploy = (id: string) => {
     somaticAudio.playSoftChime();
-    setRisks(prev => prev.map(r => r.id === id ? { ...r, isDeployed: !r.isDeployed } : r));
+    let nextState = false;
+    setRisks((prev) =>
+      prev.map((r) => {
+        if (r.id === id) {
+          nextState = !r.isDeployed;
+          return { ...r, isDeployed: nextState };
+        }
+        return r;
+      })
+    );
+    void setRiskDeployment(id, nextState)
+      .then(() => onDataChanged?.())
+      .catch(() => {});
   };
 
   const handleOpenPlaybook = (playbookId: string) => {
@@ -113,36 +180,61 @@ export const InstitutionalCareHub: React.FC = () => {
 
   const handleAddNote = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newNoteContent.trim()) return;
+    const content = newNoteContent.trim();
+    if (!content) return;
 
     somaticAudio.playSoftChime();
+    const tempId = `note_${Date.now()}`;
     const newEntry: CounselorNote = {
-      id: `note_${Date.now()}`,
+      id: tempId,
       timestamp: new Date().toISOString().replace('T', ' ').substring(0, 16),
       cohort: newNoteCohort,
       tag: newNoteTag,
-      content: newNoteContent.trim()
+      content
     };
 
     const updated = [newEntry, ...notes];
     setNotes(updated);
     setNewNoteContent('');
-    try {
-      localStorage.setItem('prerna_counselor_notes', JSON.stringify(updated));
-    } catch (err) {
-      console.warn('Failed to cache counselor notes', err);
-    }
+    void addCounselorNote(newNoteCohort, newNoteTag, content)
+      .then((saved) => {
+        setNotes((prev) =>
+          prev.map((n) =>
+            n.id === tempId
+              ? {
+                  id: saved.id,
+                  timestamp: saved.created_at.replace('T', ' ').substring(0, 16),
+                  cohort: saved.cohort_label,
+                  tag: saved.category,
+                  content: saved.content,
+                }
+              : n
+          )
+        );
+        onDataChanged?.();
+      })
+      .catch(() => {
+        try {
+          localStorage.setItem('prerna_counselor_notes', JSON.stringify(updated));
+        } catch {
+          /* ignore */
+        }
+      });
   };
 
   const handleDeleteNote = (id: string) => {
     somaticAudio.playSoftChime();
     const updated = notes.filter(n => n.id !== id);
     setNotes(updated);
-    try {
-      localStorage.setItem('prerna_counselor_notes', JSON.stringify(updated));
-    } catch (err) {
-      console.warn('Failed to cache counselor notes', err);
-    }
+    void deleteCounselorNote(id)
+      .then(() => onDataChanged?.())
+      .catch(() => {
+        try {
+          localStorage.setItem('prerna_counselor_notes', JSON.stringify(updated));
+        } catch {
+          /* ignore */
+        }
+      });
   };
 
   const handleExportNotes = () => {

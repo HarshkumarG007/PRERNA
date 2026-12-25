@@ -1,4 +1,4 @@
-use anyhow::{Context, Result as AnyhowResult};
+use anyhow::{anyhow, Context, Result as AnyhowResult};
 use log::info;
 use rusqlite::{params, Connection, OptionalExtension, Result};
 use std::path::PathBuf;
@@ -197,6 +197,9 @@ impl Database {
         }
         if actual_version < 3 {
             self.apply_migration_3()?;
+        }
+        if actual_version < 4 {
+            self.apply_migration_4()?;
         }
 
         self.seed_demo_users_if_needed()?;
@@ -445,6 +448,82 @@ impl Database {
             [],
         );
         Ok(())
+    }
+
+    fn apply_migration_4(&mut self) -> AnyhowResult<()> {
+        self.conn.execute_batch("BEGIN IMMEDIATE;")?;
+        let migration_result = (|| -> AnyhowResult<()> {
+            self.conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS school_tokens (
+                    token TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    target_role TEXT NOT NULL,
+                    cohort_label TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'available',
+                    created_at TEXT NOT NULL,
+                    claimed_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS counselor_notes (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    author_id TEXT NOT NULL,
+                    cohort_label TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    content_enc TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS school_risk_deployments (
+                    tenant_id TEXT NOT NULL,
+                    risk_id TEXT NOT NULL,
+                    is_deployed INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL,
+                    updated_by TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, risk_id)
+                );
+                CREATE TABLE IF NOT EXISTS school_tactics (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    grade_band TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    steps_json TEXT NOT NULL,
+                    script_line TEXT NOT NULL,
+                    author_role TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS teacher_escalations (
+                    id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    grade_band TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    priority TEXT NOT NULL,
+                    route_type TEXT NOT NULL,
+                    redacted_summary_enc TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'open',
+                    responder_id TEXT,
+                    responder_note_enc TEXT,
+                    outcome_tag TEXT,
+                    opened_by_responder_count INTEGER NOT NULL DEFAULT 0,
+                    last_opened_at TEXT,
+                    created_at TEXT NOT NULL,
+                    closed_at TEXT
+                );
+                INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (4, datetime('now'));",
+            )?;
+            Ok(())
+        })();
+
+        match migration_result {
+            Ok(_) => {
+                self.conn.execute_batch("COMMIT;")?;
+                Ok(())
+            }
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK;");
+                Err(e)
+            }
+        }
     }
 
     pub fn seed_demo_users_if_needed(&mut self) -> AnyhowResult<()> {
@@ -1446,6 +1525,14 @@ impl Database {
             .execute("DELETE FROM hypotheses WHERE subject_id = ?1", [user_id])?;
         self.conn
             .execute("DELETE FROM decisions WHERE subject_id = ?1", [user_id])?;
+        let _ = self.conn.execute(
+            "DELETE FROM counselor_notes WHERE author_id = ?1",
+            [user_id],
+        );
+        let _ = self.conn.execute(
+            "UPDATE teacher_escalations SET responder_id = NULL WHERE responder_id = ?1",
+            [user_id],
+        );
         self.conn.execute(
             "DELETE FROM audit_log WHERE details LIKE '%' || ?1 || '%' OR action LIKE '%' || ?1 || '%'",
             [user_id],
@@ -1529,6 +1616,767 @@ fn get_db_path(_app_handle: &tauri::AppHandle) -> AnyhowResult<PathBuf> {
             }
         };
         Ok(app_dir.join("prerna_encrypted.db"))
+    }
+}
+
+impl Database {
+    pub fn get_educator_tenant(&self, educator_id: &str) -> AnyhowResult<String> {
+        if !self.is_educator(educator_id) {
+            return Err(anyhow!(
+                "Unauthorized: Caller is not an authorized educator"
+            ));
+        }
+        let tenant: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT tenant_id FROM users WHERE id = ?1",
+                rusqlite::params![educator_id],
+                |row| row.get(0),
+            )
+            .ok()
+            .flatten();
+        Ok(tenant.unwrap_or_else(|| format!("school_{}", educator_id)))
+    }
+
+    pub fn get_user_tenant(&self, user_id: &str) -> Option<String> {
+        self.conn
+            .query_row(
+                "SELECT tenant_id FROM users WHERE id = ?1",
+                rusqlite::params![user_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .ok()
+            .flatten()
+    }
+
+    pub fn provision_school_tokens(
+        &self,
+        tenant_id: &str,
+        cohort_label: &str,
+        target_role: &str,
+        tokens: &[String],
+    ) -> AnyhowResult<Vec<crate::db::models::SchoolTokenRecord>> {
+        if target_role != "student" && target_role != "teacher" {
+            return Err(anyhow!(
+                "Invalid target_role; must be 'student' or 'teacher'"
+            ));
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        for tok in tokens {
+            let trimmed = tok.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            self.conn.execute(
+                "INSERT OR IGNORE INTO school_tokens (token, tenant_id, target_role, cohort_label, status, created_at)
+                 VALUES (?1, ?2, ?3, ?4, 'available', ?5)",
+                rusqlite::params![trimmed, tenant_id, target_role, cohort_label.trim(), now],
+            )?;
+        }
+        self.list_school_tokens(tenant_id)
+    }
+
+    pub fn list_school_tokens(
+        &self,
+        tenant_id: &str,
+    ) -> AnyhowResult<Vec<crate::db::models::SchoolTokenRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT token, tenant_id, target_role, cohort_label, status, created_at, claimed_at
+             FROM school_tokens WHERE tenant_id = ?1 ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([tenant_id], |row| {
+            Ok(crate::db::models::SchoolTokenRecord {
+                token: row.get(0)?,
+                tenant_id: row.get(1)?,
+                target_role: row.get(2)?,
+                cohort_label: row.get(3)?,
+                status: row.get(4)?,
+                created_at: row.get(5)?,
+                claimed_at: row.get(6)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn toggle_school_token_status(
+        &self,
+        tenant_id: &str,
+        token: &str,
+    ) -> AnyhowResult<crate::db::models::SchoolTokenRecord> {
+        let current: (String, String, String, String, Option<String>) = self
+            .conn
+            .query_row(
+                "SELECT token, target_role, cohort_label, status, created_at
+                 FROM school_tokens WHERE tenant_id = ?1 AND UPPER(token) = UPPER(?2)",
+                rusqlite::params![tenant_id, token.trim()],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .map_err(|_| anyhow!("School token not found in your campus tenant"))?;
+
+        let next_status = if current.3 == "available" {
+            "claimed"
+        } else {
+            "available"
+        };
+        let next_claimed = if next_status == "claimed" {
+            Some(chrono::Utc::now().to_rfc3339())
+        } else {
+            None
+        };
+
+        self.conn.execute(
+            "UPDATE school_tokens SET status = ?1, claimed_at = ?2 WHERE tenant_id = ?3 AND token = ?4",
+            rusqlite::params![next_status, next_claimed, tenant_id, current.0],
+        )?;
+
+        Ok(crate::db::models::SchoolTokenRecord {
+            token: current.0,
+            tenant_id: tenant_id.to_string(),
+            target_role: current.1,
+            cohort_label: current.2,
+            status: next_status.to_string(),
+            created_at: current.4.unwrap_or_default(),
+            claimed_at: next_claimed,
+        })
+    }
+
+    /// Zero-PII Campus Token Redemption: verifies token availability, validates caller role
+    /// against privilege escalation (teen cannot redeem teacher codes), marks token claimed
+    /// WITHOUT storing user_id on school_tokens, and links caller's tenant_id.
+    pub fn redeem_school_join_code(
+        &self,
+        user_id: &str,
+        code: &str,
+    ) -> AnyhowResult<crate::db::models::SchoolTokenRedemptionResult> {
+        let trimmed = code.trim();
+        if trimmed.len() < 8 {
+            return Err(anyhow!("Campus join code is too short or invalid"));
+        }
+
+        let caller_role: String = self
+            .conn
+            .query_row(
+                "SELECT role FROM users WHERE id = ?1",
+                rusqlite::params![user_id],
+                |row| row.get(0),
+            )
+            .map_err(|_| anyhow!("Authenticated user account not found"))?;
+
+        let (canonical_token, tenant_id, target_role, cohort_label, status): (
+            String,
+            String,
+            String,
+            String,
+            String,
+        ) = self
+            .conn
+            .query_row(
+                "SELECT token, tenant_id, target_role, cohort_label, status
+                 FROM school_tokens WHERE UPPER(token) = UPPER(?1)",
+                rusqlite::params![trimmed],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .map_err(|_| anyhow!("Campus join code not recognized by this school tenant"))?;
+
+        if status != "available" {
+            return Err(anyhow!("This campus token has already been claimed"));
+        }
+        if target_role == "teacher" && caller_role == "teen" {
+            return Err(anyhow!(
+                "Security Notice: Faculty campus tokens cannot be redeemed by a teen learner account"
+            ));
+        }
+
+        let now = chrono::Utc::now().to_rfc3339();
+        self.conn.execute(
+            "UPDATE school_tokens SET status = 'claimed', claimed_at = ?1 WHERE token = ?2",
+            rusqlite::params![now, canonical_token],
+        )?;
+        self.conn.execute(
+            "UPDATE users SET tenant_id = ?1 WHERE id = ?2",
+            rusqlite::params![tenant_id, user_id],
+        )?;
+
+        let _ = self.insert_audit_log(
+            "SCHOOL_TOKEN_REDEEMED",
+            &format!(
+                "tenant={} role={} cohort={}",
+                tenant_id, target_role, cohort_label
+            ),
+        );
+
+        Ok(crate::db::models::SchoolTokenRedemptionResult {
+            token: canonical_token,
+            tenant_id,
+            target_role,
+            cohort_label,
+            redeemed_at: now,
+        })
+    }
+
+    pub fn add_counselor_note(
+        &self,
+        tenant_id: &str,
+        author_id: &str,
+        cohort_label: &str,
+        category: &str,
+        content: &str,
+    ) -> AnyhowResult<crate::db::models::CounselorNoteRecord> {
+        let trimmed = content.trim();
+        if trimmed.is_empty() {
+            return Err(anyhow!("Counselor note content cannot be empty"));
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let created_at = chrono::Utc::now().to_rfc3339();
+        let enc_content = self.encrypt_field(trimmed)?;
+        self.conn.execute(
+            "INSERT INTO counselor_notes (id, tenant_id, author_id, cohort_label, category, content_enc, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            rusqlite::params![id, tenant_id, author_id, cohort_label.trim(), category.trim(), enc_content, created_at],
+        )?;
+        Ok(crate::db::models::CounselorNoteRecord {
+            id,
+            tenant_id: tenant_id.to_string(),
+            cohort_label: cohort_label.trim().to_string(),
+            category: category.trim().to_string(),
+            content: trimmed.to_string(),
+            created_at,
+        })
+    }
+
+    pub fn list_counselor_notes(
+        &self,
+        tenant_id: &str,
+    ) -> AnyhowResult<Vec<crate::db::models::CounselorNoteRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, tenant_id, cohort_label, category, content_enc, created_at
+             FROM counselor_notes WHERE tenant_id = ?1 ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([tenant_id], |row| {
+            let enc: String = row.get(4)?;
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                enc,
+                row.get::<_, String>(5)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for item in rows {
+            let (id, t_id, cohort_label, category, enc, created_at) = item?;
+            let content = self
+                .decrypt_field(&enc)
+                .unwrap_or_else(|_| "[Encrypted Counselor Note]".to_string());
+            out.push(crate::db::models::CounselorNoteRecord {
+                id,
+                tenant_id: t_id,
+                cohort_label,
+                category,
+                content,
+                created_at,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn delete_counselor_note(&self, tenant_id: &str, note_id: &str) -> AnyhowResult<bool> {
+        let changed = self.conn.execute(
+            "DELETE FROM counselor_notes WHERE tenant_id = ?1 AND id = ?2",
+            rusqlite::params![tenant_id, note_id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn list_risk_deployments(
+        &self,
+        tenant_id: &str,
+    ) -> AnyhowResult<Vec<crate::db::models::SchoolRiskDeployment>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT risk_id, is_deployed, updated_at
+             FROM school_risk_deployments WHERE tenant_id = ?1",
+        )?;
+        let rows = stmt.query_map([tenant_id], |row| {
+            let deployed_int: i64 = row.get(1)?;
+            Ok(crate::db::models::SchoolRiskDeployment {
+                risk_id: row.get(0)?,
+                is_deployed: deployed_int != 0,
+                updated_at: row.get(2)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn set_risk_deployment(
+        &self,
+        tenant_id: &str,
+        risk_id: &str,
+        is_deployed: bool,
+        updated_by: &str,
+    ) -> AnyhowResult<crate::db::models::SchoolRiskDeployment> {
+        let now = chrono::Utc::now().to_rfc3339();
+        self.conn.execute(
+            "INSERT INTO school_risk_deployments (tenant_id, risk_id, is_deployed, updated_at, updated_by)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(tenant_id, risk_id) DO UPDATE SET
+               is_deployed = excluded.is_deployed,
+               updated_at = excluded.updated_at,
+               updated_by = excluded.updated_by",
+            rusqlite::params![tenant_id, risk_id, if is_deployed { 1 } else { 0 }, now, updated_by],
+        )?;
+        let _ = self.insert_audit_log(
+            "SCHOOL_RISK_DEPLOYMENT_UPDATED",
+            &format!(
+                "tenant={} risk={} deployed={}",
+                tenant_id, risk_id, is_deployed
+            ),
+        );
+        Ok(crate::db::models::SchoolRiskDeployment {
+            risk_id: risk_id.to_string(),
+            is_deployed,
+            updated_at: now,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_school_tactic(
+        &self,
+        tenant_id: &str,
+        title: &str,
+        grade_band: &str,
+        category: &str,
+        summary: &str,
+        steps: &[String],
+        script_line: &str,
+        author_role: &str,
+    ) -> AnyhowResult<crate::db::models::SchoolTacticRecord> {
+        if title.trim().is_empty() || summary.trim().is_empty() {
+            return Err(anyhow!("Tactic title and summary are required"));
+        }
+        let id = format!("school_tactic_{}", uuid::Uuid::new_v4());
+        let created_at = chrono::Utc::now().to_rfc3339();
+        let steps_json = serde_json::to_string(steps)?;
+        self.conn.execute(
+            "INSERT INTO school_tactics (id, tenant_id, title, grade_band, category, summary, steps_json, script_line, author_role, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            rusqlite::params![
+                id,
+                tenant_id,
+                title.trim(),
+                grade_band.trim(),
+                category.trim(),
+                summary.trim(),
+                steps_json,
+                script_line.trim(),
+                author_role.trim(),
+                created_at
+            ],
+        )?;
+        Ok(crate::db::models::SchoolTacticRecord {
+            id,
+            tenant_id: tenant_id.to_string(),
+            title: title.trim().to_string(),
+            grade_band: grade_band.trim().to_string(),
+            category: category.trim().to_string(),
+            summary: summary.trim().to_string(),
+            steps: steps.to_vec(),
+            script_line: script_line.trim().to_string(),
+            author_role: author_role.trim().to_string(),
+            created_at,
+        })
+    }
+
+    pub fn list_school_tactics(
+        &self,
+        tenant_id: &str,
+    ) -> AnyhowResult<Vec<crate::db::models::SchoolTacticRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, tenant_id, title, grade_band, category, summary, steps_json, script_line, author_role, created_at
+             FROM school_tactics WHERE tenant_id = ?1 ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([tenant_id], |row| {
+            let steps_json: String = row.get(6)?;
+            let steps: Vec<String> = serde_json::from_str(&steps_json).unwrap_or_default();
+            Ok(crate::db::models::SchoolTacticRecord {
+                id: row.get(0)?,
+                tenant_id: row.get(1)?,
+                title: row.get(2)?,
+                grade_band: row.get(3)?,
+                category: row.get(4)?,
+                summary: row.get(5)?,
+                steps,
+                script_line: row.get(7)?,
+                author_role: row.get(8)?,
+                created_at: row.get(9)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn delete_school_tactic(&self, tenant_id: &str, tactic_id: &str) -> AnyhowResult<bool> {
+        let changed = self.conn.execute(
+            "DELETE FROM school_tactics WHERE tenant_id = ?1 AND id = ?2",
+            rusqlite::params![tenant_id, tactic_id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn submit_teacher_escalation(
+        &self,
+        tenant_id: &str,
+        input: &crate::db::models::TeacherEscalationInput,
+    ) -> AnyhowResult<crate::db::models::TeacherEscalationRecord> {
+        let summary = input.redacted_summary.trim();
+        if summary.is_empty() {
+            return Err(anyhow!("Redacted incident summary cannot be empty"));
+        }
+        let id = format!("esc_{}", uuid::Uuid::new_v4());
+        let created_at = chrono::Utc::now().to_rfc3339();
+        let enc_summary = self.encrypt_field(summary)?;
+
+        // Note: Intentionally NO teacher/reporter user_id column (TeacherWell FR-05/FR-07 anonymity).
+        self.conn.execute(
+            "INSERT INTO teacher_escalations
+             (id, tenant_id, grade_band, category, priority, route_type, redacted_summary_enc, status, opened_by_responder_count, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'open', 0, ?8)",
+            rusqlite::params![
+                id,
+                tenant_id,
+                input.grade_band,
+                input.category,
+                input.priority,
+                input.route_type,
+                enc_summary,
+                created_at
+            ],
+        )?;
+
+        let _ = self.insert_audit_log(
+            "TEACHER_ESCALATION_SUBMITTED",
+            &format!(
+                "tenant={} escalation={} priority={} category={}",
+                tenant_id, id, input.priority, input.category
+            ),
+        );
+
+        Ok(crate::db::models::TeacherEscalationRecord {
+            id,
+            tenant_id: tenant_id.to_string(),
+            grade_band: input.grade_band.clone(),
+            category: input.category.clone(),
+            priority: input.priority.clone(),
+            route_type: input.route_type.clone(),
+            redacted_summary: summary.to_string(),
+            status: "open".to_string(),
+            responder_id: None,
+            responder_note: None,
+            outcome_tag: None,
+            opened_by_responder_count: 0,
+            last_opened_at: None,
+            created_at,
+            closed_at: None,
+        })
+    }
+
+    fn map_escalation_row(
+        &self,
+        row: &rusqlite::Row<'_>,
+    ) -> rusqlite::Result<crate::db::models::TeacherEscalationRecord> {
+        let enc_summary: String = row.get(6)?;
+        let enc_note: Option<String> = row.get(9)?;
+        let redacted_summary = self
+            .decrypt_field(&enc_summary)
+            .unwrap_or_else(|_| "[Encrypted Redacted Summary]".to_string());
+        let responder_note = enc_note.map(|c| {
+            self.decrypt_field(&c)
+                .unwrap_or_else(|_| "[Encrypted Responder Note]".to_string())
+        });
+        Ok(crate::db::models::TeacherEscalationRecord {
+            id: row.get(0)?,
+            tenant_id: row.get(1)?,
+            grade_band: row.get(2)?,
+            category: row.get(3)?,
+            priority: row.get(4)?,
+            route_type: row.get(5)?,
+            redacted_summary,
+            status: row.get(7)?,
+            responder_id: row.get(8)?,
+            responder_note,
+            outcome_tag: row.get(10)?,
+            opened_by_responder_count: row.get(11)?,
+            last_opened_at: row.get(12)?,
+            created_at: row.get(13)?,
+            closed_at: row.get(14)?,
+        })
+    }
+
+    pub fn list_teacher_escalations(
+        &self,
+        tenant_id: &str,
+    ) -> AnyhowResult<Vec<crate::db::models::TeacherEscalationRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, tenant_id, grade_band, category, priority, route_type,
+                    redacted_summary_enc, status, responder_id, responder_note_enc,
+                    outcome_tag, opened_by_responder_count, last_opened_at, created_at, closed_at
+             FROM teacher_escalations WHERE tenant_id = ?1
+             ORDER BY CASE priority WHEN 'P0' THEN 0 WHEN 'P1' THEN 1 ELSE 2 END, created_at DESC",
+        )?;
+        let rows = stmt.query_map([tenant_id], |row| self.map_escalation_row(row))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    fn get_teacher_escalation_by_id(
+        &self,
+        tenant_id: &str,
+        escalation_id: &str,
+    ) -> AnyhowResult<crate::db::models::TeacherEscalationRecord> {
+        self.conn
+            .query_row(
+                "SELECT id, tenant_id, grade_band, category, priority, route_type,
+                        redacted_summary_enc, status, responder_id, responder_note_enc,
+                        outcome_tag, opened_by_responder_count, last_opened_at, created_at, closed_at
+                 FROM teacher_escalations WHERE tenant_id = ?1 AND id = ?2",
+                rusqlite::params![tenant_id, escalation_id],
+                |row| self.map_escalation_row(row),
+            )
+            .map_err(|_| anyhow!("Escalation thread not found in this campus tenant"))
+    }
+
+    pub fn open_teacher_escalation_thread(
+        &self,
+        tenant_id: &str,
+        responder_id: &str,
+        escalation_id: &str,
+    ) -> AnyhowResult<crate::db::models::TeacherEscalationRecord> {
+        let now = chrono::Utc::now().to_rfc3339();
+        let changed = self.conn.execute(
+            "UPDATE teacher_escalations
+             SET opened_by_responder_count = opened_by_responder_count + 1,
+                 last_opened_at = ?1
+             WHERE tenant_id = ?2 AND id = ?3",
+            rusqlite::params![now, tenant_id, escalation_id],
+        )?;
+        if changed == 0 {
+            return Err(anyhow!("Escalation thread not found in this campus tenant"));
+        }
+        self.insert_audit_log(
+            "RESPONDER_THREAD_OPENED",
+            &format!(
+                "tenant={} escalation={} responder={}",
+                tenant_id, escalation_id, responder_id
+            ),
+        )?;
+        self.get_teacher_escalation_by_id(tenant_id, escalation_id)
+    }
+
+    pub fn claim_teacher_escalation(
+        &self,
+        tenant_id: &str,
+        responder_id: &str,
+        escalation_id: &str,
+    ) -> AnyhowResult<crate::db::models::TeacherEscalationRecord> {
+        let changed = self.conn.execute(
+            "UPDATE teacher_escalations
+             SET status = CASE WHEN status = 'closed' THEN 'closed' ELSE 'claimed' END,
+                 responder_id = COALESCE(responder_id, ?1)
+             WHERE tenant_id = ?2 AND id = ?3",
+            rusqlite::params![responder_id, tenant_id, escalation_id],
+        )?;
+        if changed == 0 {
+            return Err(anyhow!("Escalation thread not found in this campus tenant"));
+        }
+        let _ = self.insert_audit_log(
+            "RESPONDER_ESCALATION_CLAIMED",
+            &format!(
+                "tenant={} escalation={} responder={}",
+                tenant_id, escalation_id, responder_id
+            ),
+        );
+        self.get_teacher_escalation_by_id(tenant_id, escalation_id)
+    }
+
+    pub fn close_teacher_escalation(
+        &self,
+        tenant_id: &str,
+        responder_id: &str,
+        escalation_id: &str,
+        outcome_tag: &str,
+        responder_note: Option<&str>,
+    ) -> AnyhowResult<crate::db::models::TeacherEscalationRecord> {
+        let tag = outcome_tag.trim();
+        if tag.is_empty() {
+            return Err(anyhow!("An anonymous outcome tag is required when closing"));
+        }
+        let note_enc = match responder_note.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(note) => Some(self.encrypt_field(note)?),
+            None => None,
+        };
+        let now = chrono::Utc::now().to_rfc3339();
+        let changed = self.conn.execute(
+            "UPDATE teacher_escalations
+             SET status = 'closed',
+                 responder_id = COALESCE(responder_id, ?1),
+                 outcome_tag = ?2,
+                 responder_note_enc = COALESCE(?3, responder_note_enc),
+                 closed_at = ?4
+             WHERE tenant_id = ?5 AND id = ?6",
+            rusqlite::params![responder_id, tag, note_enc, now, tenant_id, escalation_id],
+        )?;
+        if changed == 0 {
+            return Err(anyhow!("Escalation thread not found in this campus tenant"));
+        }
+        let _ = self.insert_audit_log(
+            "RESPONDER_ESCALATION_CLOSED",
+            &format!(
+                "tenant={} escalation={} outcome={}",
+                tenant_id, escalation_id, tag
+            ),
+        );
+        self.get_teacher_escalation_by_id(tenant_id, escalation_id)
+    }
+
+    /// Strict Gate for School Leadership Aggregate Digest (TeacherWell FR-12):
+    /// Unlocks ONLY when active_teachers >= 10 AND total_incidents >= 5,
+    /// and suppresses any breakdown cell with count < 5.
+    pub fn get_gated_teacher_digest(
+        &self,
+        tenant_id: &str,
+    ) -> AnyhowResult<crate::db::models::GatedTeacherDigest> {
+        const MIN_TEACHERS: usize = 10;
+        const MIN_INCIDENTS: usize = 5;
+        const MIN_CELL: usize = 5;
+
+        let active_user_teachers: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM users WHERE tenant_id = ?1 AND role IN ('adult', 'educator')",
+                [tenant_id],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        let claimed_teacher_tokens: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM school_tokens WHERE tenant_id = ?1 AND target_role = 'teacher' AND status = 'claimed'",
+                [tenant_id],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        let active_teachers = active_user_teachers.max(claimed_teacher_tokens).max(0) as usize;
+
+        let total_incidents_i64: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM teacher_escalations WHERE tenant_id = ?1",
+                [tenant_id],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        let total_incidents = total_incidents_i64.max(0) as usize;
+
+        if active_teachers < MIN_TEACHERS || total_incidents < MIN_INCIDENTS {
+            return Ok(crate::db::models::GatedTeacherDigest {
+                unlocked: false,
+                active_teachers,
+                total_incidents,
+                min_teachers_required: MIN_TEACHERS,
+                min_incidents_required: MIN_INCIDENTS,
+                min_cell_size: MIN_CELL,
+                lock_reason: Some(format!(
+                    "Privacy Threshold Lock (FR-12): Requires at least {} active faculty members (currently {}) and {} logged escalations (currently {}).",
+                    MIN_TEACHERS, active_teachers, MIN_INCIDENTS, total_incidents
+                )),
+                grade_band_counts: Vec::new(),
+                category_counts: Vec::new(),
+                outcome_counts: Vec::new(),
+                avg_resolution_minutes: None,
+            });
+        }
+
+        let collect_buckets = |sql: &str| -> AnyhowResult<Vec<crate::db::models::DigestBucket>> {
+            let mut stmt = self.conn.prepare(sql)?;
+            let rows = stmt.query_map([tenant_id], |row| {
+                let label: String = row.get(0)?;
+                let count: i64 = row.get(1)?;
+                Ok((label, count.max(0) as usize))
+            })?;
+            let mut buckets = Vec::new();
+            for item in rows {
+                let (label, count) = item?;
+                if count >= MIN_CELL {
+                    buckets.push(crate::db::models::DigestBucket { label, count });
+                }
+            }
+            Ok(buckets)
+        };
+
+        let grade_band_counts = collect_buckets(
+            "SELECT grade_band, COUNT(*) FROM teacher_escalations WHERE tenant_id = ?1 GROUP BY grade_band ORDER BY COUNT(*) DESC",
+        )?;
+        let category_counts = collect_buckets(
+            "SELECT category, COUNT(*) FROM teacher_escalations WHERE tenant_id = ?1 GROUP BY category ORDER BY COUNT(*) DESC",
+        )?;
+        let outcome_counts = collect_buckets(
+            "SELECT outcome_tag, COUNT(*) FROM teacher_escalations WHERE tenant_id = ?1 AND outcome_tag IS NOT NULL GROUP BY outcome_tag ORDER BY COUNT(*) DESC",
+        )?;
+
+        let mut stmt = self.conn.prepare(
+            "SELECT created_at, closed_at FROM teacher_escalations WHERE tenant_id = ?1 AND closed_at IS NOT NULL",
+        )?;
+        let durations: Vec<f64> = stmt
+            .query_map([tenant_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .filter_map(|r| r.ok())
+            .filter_map(|(created, closed)| {
+                let start = chrono::DateTime::parse_from_rfc3339(&created).ok()?;
+                let end = chrono::DateTime::parse_from_rfc3339(&closed).ok()?;
+                let mins = (end - start).num_seconds() as f64 / 60.0;
+                if mins >= 0.0 {
+                    Some(mins)
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        let avg_resolution_minutes = if durations.len() >= MIN_CELL {
+            let sum: f64 = durations.iter().sum();
+            Some((sum / durations.len() as f64 * 10.0).round() / 10.0)
+        } else {
+            None
+        };
+
+        Ok(crate::db::models::GatedTeacherDigest {
+            unlocked: true,
+            active_teachers,
+            total_incidents,
+            min_teachers_required: MIN_TEACHERS,
+            min_incidents_required: MIN_INCIDENTS,
+            min_cell_size: MIN_CELL,
+            lock_reason: None,
+            grade_band_counts,
+            category_counts,
+            outcome_counts,
+            avg_resolution_minutes,
+        })
     }
 }
 

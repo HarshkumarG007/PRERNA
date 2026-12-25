@@ -111,4 +111,23 @@ describe('PrivateBetaGate Component', () => {
       expect(screen.getByText(/Security Notice: This token was already claimed/i)).toBeInTheDocument();
     });
   });
+
+  it('auto-verifies ?token= query parameter and stores ?school_code= cleanly without bypassing beta', async () => {
+    const originalUrl = window.location.href;
+    window.history.pushState(null, '', '/?token=PRERNA-FOUNDER-2026&school_code=PRERNA-Grade9-SectionA-1234');
+    const accessGrantedMock = vi.fn();
+
+    render(<PrivateBetaGate onAccessGranted={accessGrantedMock} />);
+
+    await waitFor(() => {
+      expect(localStorage.getItem('prerna_pending_school_code')).toBe('PRERNA-Grade9-SectionA-1234');
+      expect(localStorage.getItem('prerna_beta_access_token')).toBe('PRERNA-FOUNDER-2026');
+    });
+
+    await waitFor(() => {
+      expect(accessGrantedMock).toHaveBeenCalled();
+    }, { timeout: 2000 });
+
+    window.history.pushState(null, '', originalUrl);
+  });
 });

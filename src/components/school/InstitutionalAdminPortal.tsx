@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   Building2, 
   Key, 
@@ -17,16 +17,26 @@ import { generateTaxInvoice, downloadTaxInvoiceReceipt } from '../../services/pa
 import { somaticAudio } from '../../utils/audioSynthesis';
 import { getSecureRandomString } from '../../utils/cryptoVault';
 import { ClassroomHandoutModal } from './ClassroomHandoutModal';
+import {
+  listSchoolTokens,
+  provisionSchoolTokens,
+  toggleSchoolTokenStatus,
+} from '../../services/schoolService';
 
 interface StudentToken {
   id: string;
   token: string;
   gradeSection: string;
+  targetRole?: 'student' | 'teacher';
   status: 'available' | 'claimed';
   createdAt: string;
 }
 
-export const InstitutionalAdminPortal: React.FC = () => {
+interface InstitutionalAdminPortalProps {
+  onDataChanged?: () => void;
+}
+
+export const InstitutionalAdminPortal: React.FC<InstitutionalAdminPortalProps> = ({ onDataChanged }) => {
   const { schoolLicense } = useSubscriptionStore();
   
   // Audience mode: Student cohort tokens vs Faculty/Teacher zero-PII join codes
@@ -41,7 +51,17 @@ export const InstitutionalAdminPortal: React.FC = () => {
   const [generatedTokens, setGeneratedTokens] = useState<StudentToken[]>(() => {
     try {
       const saved = localStorage.getItem('prerna_school_tokens');
-      return saved ? JSON.parse(saved) : [];
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.map((t: any, idx: number) => ({
+        id: String(t.id || `tok_${idx}_${t.token}`),
+        token: String(t.token),
+        gradeSection: String(t.gradeSection || t.cohort_label || 'Grade 9 - Section A'),
+        targetRole: (t.targetRole || t.target_role) === 'teacher' ? 'teacher' : 'student',
+        status: t.status === 'claimed' ? 'claimed' : 'available',
+        createdAt: String(t.createdAt || t.created_at || new Date().toISOString()),
+      }));
     } catch {
       return [];
     }
@@ -50,10 +70,32 @@ export const InstitutionalAdminPortal: React.FC = () => {
   const [showInvoiceAlert, setShowInvoiceAlert] = useState(false);
   const [showHandoutModal, setShowHandoutModal] = useState(false);
 
-  // Stats
+  useEffect(() => {
+    let mounted = true;
+    listSchoolTokens()
+      .then((records) => {
+        if (!mounted || !Array.isArray(records) || records.length === 0) return;
+        setGeneratedTokens(
+          records.map((r, idx) => ({
+            id: `srv_${idx}_${r.token}`,
+            token: r.token,
+            gradeSection: r.cohort_label,
+            targetRole: r.target_role,
+            status: r.status,
+            createdAt: r.created_at,
+          }))
+        );
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Stats derived from live token ledger
   const allocatedSeats = 1500;
-  const activeEnrolled = 920;
-  const remainingSeats = allocatedSeats - activeEnrolled;
+  const activeEnrolled = generatedTokens.filter(t => t.status === 'claimed').length;
+  const availableBatchCodes = generatedTokens.filter(t => t.status === 'available').length;
 
   const handleGenerateBatch = () => {
     somaticAudio.playStarBeaconChime();
@@ -72,34 +114,48 @@ export const InstitutionalAdminPortal: React.FC = () => {
         id: `tok_${Date.now()}_${i}`,
         token: `PRERNA-${prefix}-${paddedNum}-${randomHex}`,
         gradeSection: label,
+        targetRole: isFaculty ? 'teacher' : 'student',
         status: 'available',
         createdAt: new Date().toISOString()
       });
     }
 
     setGeneratedTokens(newTokens);
-    try {
-      localStorage.setItem('prerna_school_tokens', JSON.stringify(newTokens));
-    } catch (e) {
-      console.warn('Failed to cache tokens', e);
-    }
+    void provisionSchoolTokens(
+      label,
+      isFaculty ? 'teacher' : 'student',
+      newTokens.map(t => t.token)
+    )
+      .then(() => {
+        onDataChanged?.();
+      })
+      .catch(() => {
+        try {
+          localStorage.setItem('prerna_school_tokens', JSON.stringify(newTokens));
+        } catch (e) {
+          console.warn('Failed to cache tokens', e);
+        }
+      });
   };
 
   const handleToggleStatus = (tokenId: string) => {
     somaticAudio.playSoftChime();
+    let toggledToken = '';
     setGeneratedTokens(prev => {
-      const updated = prev.map(t => 
-        t.id === tokenId 
-          ? { ...t, status: t.status === 'available' ? 'claimed' as const : 'available' as const } 
-          : t
-      );
-      try {
-        localStorage.setItem('prerna_school_tokens', JSON.stringify(updated));
-      } catch (e) {
-        console.warn('Failed to cache tokens', e);
-      }
+      const updated = prev.map(t => {
+        if (t.id === tokenId) {
+          toggledToken = t.token;
+          return { ...t, status: t.status === 'available' ? 'claimed' as const : 'available' as const };
+        }
+        return t;
+      });
       return updated;
     });
+    if (toggledToken) {
+      void toggleSchoolTokenStatus(toggledToken)
+        .then(() => onDataChanged?.())
+        .catch(() => {});
+    }
   };
 
   const claimedCount = generatedTokens.filter(t => t.status === 'claimed').length;
@@ -269,11 +325,11 @@ Institutional Guide for Adolescent Psychometric Discovery, Psychological Safety 
 
           <div className="p-4 bg-amber-50/70 border border-amber-200 rounded-2xl">
             <div className="flex items-center justify-between text-xs text-amber-700 mb-1">
-              <span>Remaining Capacity</span>
+              <span>Ready Batch Codes</span>
               <Sparkles size={16} className="text-amber-600" />
             </div>
-            <div className="text-2xl font-black text-amber-900">{remainingSeats.toLocaleString('en-IN')}</div>
-            <div className="text-[11px] text-amber-700 mt-1">Available for new student batches</div>
+            <div className="text-2xl font-black text-amber-900">{availableBatchCodes.toLocaleString('en-IN')}</div>
+            <div className="text-[11px] text-amber-700 mt-1">Unclaimed student &amp; faculty codes</div>
           </div>
         </div>
       </div>

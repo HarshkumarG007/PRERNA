@@ -941,4 +941,195 @@ mod tests {
             .unwrap_err()
             .contains("differencing attack detected"));
     }
+
+    #[test]
+    fn test_school_provisioning_responder_audit_and_gated_digest() {
+        use crate::db::models::TeacherEscalationInput;
+        use crate::db::DbState;
+        use crate::school_api::{
+            execute_close_teacher_escalation, execute_get_gated_teacher_digest,
+            execute_list_teacher_escalations, execute_open_teacher_escalation_thread,
+            execute_provision_school_tokens, execute_redeem_school_join_code,
+            execute_submit_teacher_escalation,
+        };
+        use crate::{ActiveSession, AuthStatus};
+        use std::sync::Mutex;
+
+        let db = Database::new_in_memory("TEST_KEY_SCHOOL_FULL_USABILITY").unwrap();
+        db.conn
+            .execute(
+                "INSERT INTO users (id, username, password_hash, created_at, role, tenant_id)
+                 VALUES ('edu_a', 'edu_a', 'hash', '0', 'educator', 'school_alpha')",
+                (),
+            )
+            .unwrap();
+        db.conn
+            .execute(
+                "INSERT INTO users (id, username, password_hash, created_at, role, tenant_id)
+                 VALUES ('teen_1', 'teen_1', 'hash', '0', 'teen', NULL)",
+                (),
+            )
+            .unwrap();
+        db.conn
+            .execute(
+                "INSERT INTO users (id, username, password_hash, created_at, role, tenant_id)
+                 VALUES ('teacher_1', 'teacher_1', 'hash', '0', 'adult', NULL)",
+                (),
+            )
+            .unwrap();
+
+        let db_state = DbState(Mutex::new(db));
+        let session_edu = ActiveSession(Mutex::new(AuthStatus::Authenticated("edu_a".to_string())));
+        let session_teen =
+            ActiveSession(Mutex::new(AuthStatus::Authenticated("teen_1".to_string())));
+        let session_teacher = ActiveSession(Mutex::new(AuthStatus::Authenticated(
+            "teacher_1".to_string(),
+        )));
+
+        // 1. Provision student + faculty tokens (12 faculty tokens)
+        let stu_tokens = vec!["PRERNA-G9-001".to_string()];
+        let fac_tokens: Vec<String> = (1..=12).map(|i| format!("PRERNA-STAFF-{:03}", i)).collect();
+        execute_provision_school_tokens(
+            &db_state,
+            &session_edu,
+            "Grade 9-A".to_string(),
+            "student".to_string(),
+            stu_tokens,
+        )
+        .unwrap();
+        execute_provision_school_tokens(
+            &db_state,
+            &session_edu,
+            "All Faculty".to_string(),
+            "teacher".to_string(),
+            fac_tokens.clone(),
+        )
+        .unwrap();
+
+        // 2. Teen MUST NOT be able to redeem a faculty token (role escalation guard)
+        let priv_esc = execute_redeem_school_join_code(
+            &db_state,
+            &session_teen,
+            "PRERNA-STAFF-001".to_string(),
+        );
+        assert!(
+            priv_esc.is_err(),
+            "Teen account must be blocked from redeeming a faculty token"
+        );
+
+        // 3. Teen redeems student token -> linked to school_alpha with ZERO PII on school_tokens
+        let redeemed_stu =
+            execute_redeem_school_join_code(&db_state, &session_teen, "PRERNA-G9-001".to_string())
+                .unwrap();
+        assert_eq!(redeemed_stu.tenant_id, "school_alpha");
+
+        // Double redemption of same token rejected
+        assert!(execute_redeem_school_join_code(
+            &db_state,
+            &session_teen,
+            "PRERNA-G9-001".to_string()
+        )
+        .is_err());
+
+        // Non-educator blocked from reading responder queue
+        assert!(execute_list_teacher_escalations(&db_state, &session_teacher).is_err());
+
+        // 4. Teacher redeems faculty token and submits anonymous escalation
+        let redeemed_fac = execute_redeem_school_join_code(
+            &db_state,
+            &session_teacher,
+            "PRERNA-STAFF-001".to_string(),
+        )
+        .unwrap();
+        assert_eq!(redeemed_fac.tenant_id, "school_alpha");
+
+        let esc = execute_submit_teacher_escalation(
+            &db_state,
+            &session_teacher,
+            TeacherEscalationInput {
+                tenant_id: None,
+                grade_band: "9-10".to_string(),
+                category: "Self-Harm / Acute Distress Disclosure".to_string(),
+                priority: "P0".to_string(),
+                route_type: "HUMAN".to_string(),
+                redacted_summary: "[STUDENT_NAME] disclosed intense exam panic after quiz"
+                    .to_string(),
+            },
+        )
+        .unwrap();
+        assert_eq!(esc.status, "open");
+
+        // 5. Digest must stay LOCKED (< 10 active teachers AND < 5 incidents)
+        let locked_digest = execute_get_gated_teacher_digest(&db_state, &session_edu).unwrap();
+        assert!(!locked_digest.unlocked);
+        assert!(locked_digest.grade_band_counts.is_empty());
+
+        // 6. Claim remaining 9 faculty tokens via educator toggles or teacher redemptions + log 4 more incidents
+        for idx in 2..=10 {
+            let _ = execute_redeem_school_join_code(
+                &db_state,
+                &session_teacher,
+                format!("PRERNA-STAFF-{:03}", idx),
+            )
+            .unwrap();
+        }
+        for i in 0..4 {
+            let category = if i < 4 {
+                "Defiance / Escalation".to_string()
+            } else {
+                "Other".to_string()
+            };
+            let _ = execute_submit_teacher_escalation(
+                &db_state,
+                &session_teacher,
+                TeacherEscalationInput {
+                    tenant_id: None,
+                    grade_band: "9-10".to_string(),
+                    category,
+                    priority: "P1".to_string(),
+                    route_type: "HUMAN".to_string(),
+                    redacted_summary: format!("Redacted escalation {}", i),
+                },
+            )
+            .unwrap();
+        }
+
+        // Responder opens escalation thread -> immutable audit_log recorded & counter incremented
+        let opened =
+            execute_open_teacher_escalation_thread(&db_state, &session_edu, esc.id.clone())
+                .unwrap();
+        assert_eq!(opened.opened_by_responder_count, 1);
+
+        let audit_count: i64 = {
+            let db = db_state.0.lock().unwrap();
+            db.conn
+                .query_row(
+                    "SELECT COUNT(*) FROM audit_log WHERE action = 'RESPONDER_THREAD_OPENED'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(audit_count, 1);
+
+        let closed = execute_close_teacher_escalation(
+            &db_state,
+            &session_edu,
+            esc.id,
+            "Co-regulated & parent-school follow-up scheduled".to_string(),
+            Some("Warm check-in held with counselor".to_string()),
+        )
+        .unwrap();
+        assert_eq!(closed.status, "closed");
+
+        // Now >= 10 faculty AND >= 5 incidents -> digest unlocks; grade_band '9-10' has 5 (visible), categories with <5 suppressed!
+        let unlocked_digest = execute_get_gated_teacher_digest(&db_state, &session_edu).unwrap();
+        assert!(unlocked_digest.unlocked);
+        assert!(unlocked_digest.active_teachers >= 10);
+        assert_eq!(unlocked_digest.total_incidents, 5);
+        assert_eq!(unlocked_digest.grade_band_counts.len(), 1);
+        assert_eq!(unlocked_digest.grade_band_counts[0].count, 5);
+        // Defiance (4) & Self-Harm (1) are < 5 so BOTH must be suppressed!
+        assert!(unlocked_digest.category_counts.is_empty());
+    }
 }

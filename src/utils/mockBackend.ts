@@ -713,10 +713,17 @@ export async function safeInvoke<T>(cmd: string, args?: any): Promise<T> {
     }
 
     case 'get_school_students': {
-      return [
+      const base = [
         'vp-student-001', 'vp-student-002', 'vp-student-003', 'vp-student-004',
         'vp-student-005', 'vp-student-006', 'vp-student-007', 'vp-student-008'
-      ] as any;
+      ];
+      try {
+        const extraRaw = localStorage.getItem('prerna_school_mock_extra_students');
+        const extra = extraRaw ? JSON.parse(extraRaw) : [];
+        return (Array.isArray(extra) ? [...base, ...extra] : base) as any;
+      } catch {
+        return base as any;
+      }
     }
 
     case 'generate_school_report': {
@@ -859,8 +866,493 @@ Your path ahead is uniquely yours. Keep asking questions and never lose that spa
       return undefined as any;
     }
 
+    case 'list_school_tokens': {
+      return loadMockSchoolTokens() as any;
+    }
+
+    case 'provision_school_tokens': {
+      const cohortLabel = String(args?.cohortLabel ?? args?.cohort_label ?? 'Grade 9 - Section A').trim();
+      const targetRole = (args?.targetRole ?? args?.target_role) === 'teacher' ? 'teacher' : 'student';
+      const rawTokens: string[] = Array.isArray(args?.tokens) ? args.tokens : [];
+      const existing = loadMockSchoolTokens();
+      const now = new Date().toISOString();
+      const seen = new Set(existing.map((t: any) => String(t.token).toUpperCase()));
+      const next = [...existing];
+      for (const tok of rawTokens) {
+        const trimmed = String(tok).trim();
+        if (!trimmed || seen.has(trimmed.toUpperCase())) continue;
+        seen.add(trimmed.toUpperCase());
+        next.unshift({
+          token: trimmed,
+          tenant_id: 'school_vidyapeeth',
+          target_role: targetRole,
+          cohort_label: cohortLabel,
+          status: 'available',
+          created_at: now,
+          claimed_at: null
+        });
+      }
+      saveMockSchoolTokens(next);
+      return next as any;
+    }
+
+    case 'toggle_school_token_status': {
+      const targetToken = String(args?.token ?? '').trim().toUpperCase();
+      const list = loadMockSchoolTokens();
+      let updated: any = null;
+      const next = list.map((t: any) => {
+        if (String(t.token).toUpperCase() === targetToken) {
+          const nextStatus = t.status === 'available' ? 'claimed' : 'available';
+          updated = {
+            ...t,
+            status: nextStatus,
+            claimed_at: nextStatus === 'claimed' ? new Date().toISOString() : null
+          };
+          return updated;
+        }
+        return t;
+      });
+      if (!updated) throw new Error('School token not found');
+      saveMockSchoolTokens(next);
+      return updated as any;
+    }
+
+    case 'redeem_school_join_code': {
+      const rawCode = String(args?.code ?? '').trim();
+      if (rawCode.length < 8) {
+        throw new Error('Campus join code is too short or invalid');
+      }
+      const list = loadMockSchoolTokens();
+      const idx = list.findIndex((t: any) => String(t.token).toUpperCase() === rawCode.toUpperCase());
+      if (idx === -1) {
+        throw new Error('Campus join code not recognized by this school tenant');
+      }
+      const match = list[idx];
+      if (match.status !== 'available') {
+        throw new Error('This campus token has already been claimed');
+      }
+
+      const lastUserId = localStorage.getItem('prerna_last_user');
+      const currentUser = db.users.find((u: any) => u.id === lastUserId) || null;
+      if (match.target_role === 'teacher' && currentUser?.role === 'teen') {
+        throw new Error('Security Notice: Faculty campus tokens cannot be redeemed by a teen learner account');
+      }
+
+      const redeemedAt = new Date().toISOString();
+      list[idx] = { ...match, status: 'claimed', claimed_at: redeemedAt };
+      saveMockSchoolTokens(list);
+
+      if (currentUser) {
+        (currentUser as any).tenant_id = match.tenant_id;
+        saveMockDb(db);
+      }
+      if (match.target_role === 'student') {
+        try {
+          const extraRaw = localStorage.getItem('prerna_school_mock_extra_students');
+          const extra: string[] = extraRaw ? JSON.parse(extraRaw) : [];
+          extra.push(`vp-student-joined-${extra.length + 1}`);
+          localStorage.setItem('prerna_school_mock_extra_students', JSON.stringify(extra));
+        } catch { /* ignore */ }
+      }
+      try {
+        localStorage.setItem(
+          'prerna_campus_affiliation',
+          JSON.stringify({
+            tenant_id: match.tenant_id,
+            target_role: match.target_role,
+            cohort_label: match.cohort_label,
+            redeemed_at: redeemedAt
+          })
+        );
+      } catch { /* ignore */ }
+
+      return {
+        token: match.token,
+        tenant_id: match.tenant_id,
+        target_role: match.target_role,
+        cohort_label: match.cohort_label,
+        redeemed_at: redeemedAt
+      } as any;
+    }
+
+    case 'list_counselor_notes': {
+      return loadMockCounselorNotes() as any;
+    }
+
+    case 'add_counselor_note': {
+      const cohortLabel = String(args?.cohortLabel ?? args?.cohort_label ?? 'Whole School Cohort').trim();
+      const category = String(args?.category ?? 'Academic Wellness').trim();
+      const content = String(args?.content ?? '').trim();
+      if (!content) throw new Error('Counselor note content cannot be empty');
+      const note = {
+        id: `cnote_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        tenant_id: 'school_vidyapeeth',
+        cohort_label: cohortLabel,
+        category,
+        content,
+        created_at: new Date().toISOString()
+      };
+      const existing = loadMockCounselorNotes();
+      const next = [note, ...existing];
+      saveMockCounselorNotes(next);
+      return note as any;
+    }
+
+    case 'delete_counselor_note': {
+      const noteId = String(args?.noteId ?? args?.note_id ?? '');
+      const existing = loadMockCounselorNotes();
+      const next = existing.filter((n: any) => n.id !== noteId);
+      saveMockCounselorNotes(next);
+      return (next.length !== existing.length) as any;
+    }
+
+    case 'list_risk_deployments': {
+      return loadMockRiskDeployments() as any;
+    }
+
+    case 'set_risk_deployment': {
+      const riskId = String(args?.riskId ?? args?.risk_id ?? '');
+      const isDeployed = Boolean(args?.isDeployed ?? args?.is_deployed);
+      const list = loadMockRiskDeployments();
+      const updated = {
+        risk_id: riskId,
+        is_deployed: isDeployed,
+        updated_at: new Date().toISOString()
+      };
+      const idx = list.findIndex((r: any) => r.risk_id === riskId);
+      if (idx >= 0) {
+        list[idx] = updated;
+      } else {
+        list.push(updated);
+      }
+      localStorage.setItem('prerna_school_risk_deployments', JSON.stringify(list));
+      return updated as any;
+    }
+
+    case 'list_school_tactics': {
+      return loadMockSchoolTactics() as any;
+    }
+
+    case 'add_school_tactic': {
+      const title = String(args?.title ?? '').trim();
+      const summary = String(args?.summary ?? '').trim();
+      if (!title || !summary) throw new Error('Tactic title and summary are required');
+      const tactic = {
+        id: `school_tactic_${Date.now()}`,
+        tenant_id: 'school_vidyapeeth',
+        title,
+        grade_band: String(args?.gradeBand ?? args?.grade_band ?? '6-8'),
+        category: String(args?.category ?? 'Sensory / Emotional Overwhelm'),
+        summary,
+        steps: Array.isArray(args?.steps) ? args.steps : [],
+        script_line: String(args?.scriptLine ?? args?.script_line ?? ''),
+        author_role: 'School Counselor / Lead Educator',
+        created_at: new Date().toISOString()
+      };
+      const next = [tactic, ...loadMockSchoolTactics()];
+      localStorage.setItem('prerna_school_tactics', JSON.stringify(next));
+      return tactic as any;
+    }
+
+    case 'delete_school_tactic': {
+      const tacticId = String(args?.tacticId ?? args?.tactic_id ?? '');
+      const existing = loadMockSchoolTactics();
+      const next = existing.filter((t: any) => t.id !== tacticId);
+      localStorage.setItem('prerna_school_tactics', JSON.stringify(next));
+      return (next.length !== existing.length) as any;
+    }
+
+    case 'submit_teacher_escalation': {
+      const input = args?.input ?? args ?? {};
+      const summary = String(input.redacted_summary ?? input.redactedSummary ?? '').trim();
+      if (!summary) throw new Error('Redacted incident summary cannot be empty');
+      const record = {
+        id: `esc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        tenant_id: input.tenant_id || 'school_vidyapeeth',
+        grade_band: String(input.grade_band ?? input.gradeBand ?? '6-8'),
+        category: String(input.category ?? 'Peer Conflict / Bullying'),
+        priority: String(input.priority ?? 'P1'),
+        route_type: String(input.route_type ?? input.routeType ?? 'HUMAN'),
+        redacted_summary: summary,
+        status: 'open',
+        responder_id: null,
+        responder_note: null,
+        outcome_tag: null,
+        opened_by_responder_count: 0,
+        last_opened_at: null,
+        created_at: new Date().toISOString(),
+        closed_at: null
+      };
+      const next = [record, ...loadMockTeacherEscalations()];
+      localStorage.setItem('prerna_teacher_escalations', JSON.stringify(next));
+      return record as any;
+    }
+
+    case 'list_teacher_escalations': {
+      const priorityRank: Record<string, number> = { P0: 0, P1: 1, P2: 2 };
+      return loadMockTeacherEscalations().sort((a: any, b: any) => {
+        const rankDiff = (priorityRank[a.priority] ?? 9) - (priorityRank[b.priority] ?? 9);
+        if (rankDiff !== 0) return rankDiff;
+        return b.created_at.localeCompare(a.created_at);
+      }) as any;
+    }
+
+    case 'open_teacher_escalation_thread': {
+      const escId = String(args?.escalationId ?? args?.escalation_id ?? '');
+      const list = loadMockTeacherEscalations();
+      const idx = list.findIndex((e: any) => e.id === escId);
+      if (idx === -1) throw new Error('Escalation thread not found');
+      const now = new Date().toISOString();
+      list[idx] = {
+        ...list[idx],
+        opened_by_responder_count: (list[idx].opened_by_responder_count || 0) + 1,
+        last_opened_at: now
+      };
+      localStorage.setItem('prerna_teacher_escalations', JSON.stringify(list));
+      try {
+        const auditRaw = localStorage.getItem('prerna_teacher_escalation_audit');
+        const audit = auditRaw ? JSON.parse(auditRaw) : [];
+        audit.push({
+          timestamp: now,
+          action: 'RESPONDER_THREAD_OPENED',
+          details: `escalation=${escId}`
+        });
+        localStorage.setItem('prerna_teacher_escalation_audit', JSON.stringify(audit));
+      } catch { /* ignore */ }
+      return list[idx] as any;
+    }
+
+    case 'claim_teacher_escalation': {
+      const escId = String(args?.escalationId ?? args?.escalation_id ?? '');
+      const list = loadMockTeacherEscalations();
+      const idx = list.findIndex((e: any) => e.id === escId);
+      if (idx === -1) throw new Error('Escalation thread not found');
+      list[idx] = {
+        ...list[idx],
+        status: list[idx].status === 'closed' ? 'closed' : 'claimed',
+        responder_id: list[idx].responder_id || 'demo-educator-001'
+      };
+      localStorage.setItem('prerna_teacher_escalations', JSON.stringify(list));
+      return list[idx] as any;
+    }
+
+    case 'close_teacher_escalation': {
+      const escId = String(args?.escalationId ?? args?.escalation_id ?? '');
+      const outcomeTag = String(args?.outcomeTag ?? args?.outcome_tag ?? '').trim();
+      const responderNote = args?.responderNote ?? args?.responder_note ?? null;
+      if (!outcomeTag) throw new Error('An anonymous outcome tag is required when closing');
+      const list = loadMockTeacherEscalations();
+      const idx = list.findIndex((e: any) => e.id === escId);
+      if (idx === -1) throw new Error('Escalation thread not found');
+      list[idx] = {
+        ...list[idx],
+        status: 'closed',
+        responder_id: list[idx].responder_id || 'demo-educator-001',
+        outcome_tag: outcomeTag,
+        responder_note: responderNote ? String(responderNote).trim() : list[idx].responder_note,
+        closed_at: new Date().toISOString()
+      };
+      localStorage.setItem('prerna_teacher_escalations', JSON.stringify(list));
+      return list[idx] as any;
+    }
+
+    case 'get_gated_teacher_digest': {
+      return computeMockGatedDigest() as any;
+    }
+
+    case 'get_school_dashboard_metrics': {
+      return computeMockSchoolMetrics() as any;
+    }
+
     default:
       console.warn(`[Mock Backend] Unhandled command: ${cmd}`);
       return null as any;
   }
+}
+
+function loadMockSchoolTokens(): any[] {
+  try {
+    const raw = localStorage.getItem('prerna_school_tokens');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((t: any) => ({
+      token: String(t.token || ''),
+      tenant_id: String(t.tenant_id || 'school_vidyapeeth'),
+      target_role: (t.target_role || t.targetRole) === 'teacher' ? 'teacher' : 'student',
+      cohort_label: String(t.cohort_label || t.cohortLabel || 'Grade 9 - Section A'),
+      status: t.status === 'claimed' ? 'claimed' : 'available',
+      created_at: String(t.created_at || t.createdAt || new Date().toISOString()),
+      claimed_at: t.claimed_at || t.claimedAt || null
+    }));
+  } catch {
+    return [];
+  }
+}
+
+function saveMockSchoolTokens(tokens: any[]) {
+  try {
+    localStorage.setItem('prerna_school_tokens', JSON.stringify(tokens));
+  } catch { /* ignore */ }
+}
+
+function loadMockCounselorNotes(): any[] {
+  try {
+    const raw = localStorage.getItem('prerna_counselor_notes');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((n: any) => ({
+      id: String(n.id || `cnote_${Date.now()}`),
+      tenant_id: String(n.tenant_id || 'school_vidyapeeth'),
+      cohort_label: String(n.cohort_label || n.cohort || 'Whole School Cohort'),
+      category: String(n.category || 'Academic Wellness'),
+      content: String(n.content || ''),
+      created_at: String(n.created_at || n.date || new Date().toISOString())
+    }));
+  } catch {
+    return [];
+  }
+}
+
+function saveMockCounselorNotes(notes: any[]) {
+  try {
+    localStorage.setItem('prerna_counselor_notes', JSON.stringify(notes));
+  } catch { /* ignore */ }
+}
+
+function loadMockRiskDeployments(): any[] {
+  try {
+    const raw = localStorage.getItem('prerna_school_risk_deployments');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch { /* ignore */ }
+  return [
+    { risk_id: 'r_1', is_deployed: false, updated_at: '2026-10-31T00:00:00.000Z' },
+    { risk_id: 'r_2', is_deployed: true, updated_at: '2026-10-31T00:00:00.000Z' },
+    { risk_id: 'r_3', is_deployed: false, updated_at: '2026-10-31T00:00:00.000Z' }
+  ];
+}
+
+function loadMockSchoolTactics(): any[] {
+  try {
+    const raw = localStorage.getItem('prerna_school_tactics');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadMockTeacherEscalations(): any[] {
+  try {
+    const raw = localStorage.getItem('prerna_teacher_escalations');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function computeMockGatedDigest() {
+  const MIN_TEACHERS = 10;
+  const MIN_INCIDENTS = 5;
+  const MIN_CELL = 5;
+  const tokens = loadMockSchoolTokens();
+  const escalations = loadMockTeacherEscalations();
+  const claimedTeachers = tokens.filter((t) => t.target_role === 'teacher' && t.status === 'claimed').length;
+  const mockTeacherOverride = Number(localStorage.getItem('prerna_mock_active_teachers') || '0');
+  const activeTeachers = Math.max(claimedTeachers, Number.isFinite(mockTeacherOverride) ? mockTeacherOverride : 0);
+  const totalIncidents = escalations.length;
+
+  if (activeTeachers < MIN_TEACHERS || totalIncidents < MIN_INCIDENTS) {
+    return {
+      unlocked: false,
+      active_teachers: activeTeachers,
+      total_incidents: totalIncidents,
+      min_teachers_required: MIN_TEACHERS,
+      min_incidents_required: MIN_INCIDENTS,
+      min_cell_size: MIN_CELL,
+      lock_reason: `Privacy Threshold Lock (FR-12): Requires at least ${MIN_TEACHERS} active faculty members (currently ${activeTeachers}) and ${MIN_INCIDENTS} logged escalations (currently ${totalIncidents}).`,
+      grade_band_counts: [],
+      category_counts: [],
+      outcome_counts: [],
+      avg_resolution_minutes: null
+    };
+  }
+
+  const countField = (key: string) => {
+    const map: Record<string, number> = {};
+    for (const item of escalations) {
+      const val = item[key];
+      if (!val) continue;
+      map[val] = (map[val] || 0) + 1;
+    }
+    return Object.entries(map)
+      .filter(([, count]) => count >= MIN_CELL)
+      .sort((a, b) => b[1] - a[1])
+      .map(([label, count]) => ({ label, count }));
+  };
+
+  const durations = escalations
+    .filter((e) => e.closed_at && e.created_at)
+    .map((e) => (Date.parse(e.closed_at) - Date.parse(e.created_at)) / 60000)
+    .filter((mins) => Number.isFinite(mins) && mins >= 0);
+
+  const avgResolutionMinutes = durations.length >= MIN_CELL
+    ? Math.round((durations.reduce((a, b) => a + b, 0) / durations.length) * 10) / 10
+    : null;
+
+  return {
+    unlocked: true,
+    active_teachers: activeTeachers,
+    total_incidents: totalIncidents,
+    min_teachers_required: MIN_TEACHERS,
+    min_incidents_required: MIN_INCIDENTS,
+    min_cell_size: MIN_CELL,
+    lock_reason: null,
+    grade_band_counts: countField('grade_band'),
+    category_counts: countField('category'),
+    outcome_counts: countField('outcome_tag'),
+    avg_resolution_minutes: avgResolutionMinutes
+  };
+}
+
+function computeMockSchoolMetrics() {
+  const tokens = loadMockSchoolTokens();
+  const risks = loadMockRiskDeployments();
+  const notes = loadMockCounselorNotes();
+  const escalations = loadMockTeacherEscalations();
+  const tactics = loadMockSchoolTactics();
+
+  let extraStudents = 0;
+  try {
+    const extraRaw = localStorage.getItem('prerna_school_mock_extra_students');
+    const parsed = extraRaw ? JSON.parse(extraRaw) : [];
+    if (Array.isArray(parsed)) extraStudents = parsed.length;
+  } catch { /* ignore */ }
+
+  const claimedStudents = tokens.filter((t) => t.target_role === 'student' && t.status === 'claimed').length;
+  const claimedTeachers = tokens.filter((t) => t.target_role === 'teacher' && t.status === 'claimed').length;
+  const activeLearners = Math.max(8 + extraStudents, claimedStudents);
+  const deployedInterventions = risks.filter((r) => r.is_deployed).length;
+  const openEscalations = escalations.filter((e) => e.status !== 'closed').length;
+
+  return {
+    tenant_id: 'school_vidyapeeth',
+    active_learners: activeLearners,
+    claimed_student_tokens: claimedStudents,
+    claimed_teacher_tokens: claimedTeachers,
+    total_tokens_provisioned: tokens.length,
+    deployed_interventions: deployedInterventions,
+    counselor_notes_count: notes.length,
+    open_escalations_count: openEscalations,
+    custom_tactics_count: tactics.length,
+    wellbeing_grade: 'A-',
+    wellbeing_index: 79
+  };
 }

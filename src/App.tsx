@@ -82,12 +82,27 @@ function App() {
   const [isInPartnersView, setIsInPartnersView] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [hasBetaAccess, setHasBetaAccess] = useState<boolean>(() => {
+    const queryStr = `${window.location.search}${window.location.hash.includes('?') ? '&' + window.location.hash.split('?')[1] : ''}`;
+    const urlParams = new URLSearchParams(queryStr);
+    const schoolCode = urlParams.get('school_code');
+    if (schoolCode && schoolCode.trim()) {
+      try {
+        localStorage.setItem('prerna_pending_school_code', schoolCode.trim());
+        if (window.history && window.history.replaceState) {
+          const cleanUrl = window.location.origin + window.location.pathname + (window.location.hash ? window.location.hash.split('?')[0] : '');
+          window.history.replaceState(null, '', cleanUrl);
+        }
+      } catch { /* ignore storage errors */ }
+    }
+
     const hasInviteParam = window.location.search.includes('invite=') || 
                            window.location.search.includes('access=') || 
                            window.location.search.includes('code=') ||
+                           window.location.search.includes('token=') ||
                            window.location.hash.includes('invite=') ||
                            window.location.hash.includes('access=') ||
-                           window.location.hash.includes('code=');
+                           window.location.hash.includes('code=') ||
+                           window.location.hash.includes('token=');
     if (hasInviteParam) return false;
     const token = localStorage.getItem('prerna_beta_access_token');
     const grantee = localStorage.getItem('prerna_beta_grantee');

@@ -1,5 +1,4 @@
-import React, { useState, lazy, Suspense } from 'react';
-import { motion } from 'framer-motion';
+import React, { useCallback, useEffect, useState, lazy, Suspense } from 'react';
 import { 
   Users, 
   BookOpen, 
@@ -11,15 +10,24 @@ import {
   Coffee,
   ShieldAlert,
   Download,
-  Building2
+  Building2,
+  MessageSquareHeart
 } from 'lucide-react';
+import { motion } from 'framer-motion';
 import { CohortAnalytics } from './CohortAnalytics';
 import { InstitutionalCareHub } from './InstitutionalCareHub';
 
 const TeacherVitalityCorner = lazy(() =>
   import('./TeacherVitalityCorner').then((m) => ({ default: m.TeacherVitalityCorner }))
 );
+const SchoolResponderConsole = lazy(() =>
+  import('./SchoolResponderConsole').then((m) => ({ default: m.SchoolResponderConsole }))
+);
 import { InstitutionalAdminPortal } from './InstitutionalAdminPortal';
+import {
+  SchoolDashboardMetrics,
+  getSchoolDashboardMetrics,
+} from '../../services/schoolService';
 import { ClassroomSanctuaryModal } from './ClassroomSanctuaryModal';
 import { CounselorPlaybookModal } from './CounselorPlaybookModal';
 import { SchoolLicensingModal } from '../subscription/SchoolLicensingModal';
@@ -29,18 +37,33 @@ import { somaticAudio } from '../../utils/audioSynthesis';
 
 interface SchoolDashboardProps {
   onSwitchPersona?: () => void;
-  initialTab?: 'flourishing' | 'care' | 'teacher_vitality' | 'admin_provisioning';
+  initialTab?: 'flourishing' | 'care' | 'teacher_vitality' | 'responder_queue' | 'admin_provisioning';
 }
 
 export const SchoolDashboard: React.FC<SchoolDashboardProps> = ({
   onSwitchPersona,
   initialTab = 'flourishing',
 }) => {
-  const [activeTab, setActiveTab] = useState<'flourishing' | 'care' | 'teacher_vitality' | 'admin_provisioning'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'flourishing' | 'care' | 'teacher_vitality' | 'responder_queue' | 'admin_provisioning'>(initialTab);
   const [showLicensingModal, setShowLicensingModal] = useState(false);
   const [showClassroomSanctuary, setShowClassroomSanctuary] = useState(false);
   const [selectedPlaybookId, setSelectedPlaybookId] = useState<string | null>(null);
+  const [metrics, setMetrics] = useState<SchoolDashboardMetrics | null>(null);
   const { schoolLicense, schoolPilotDaysRemaining } = useSubscriptionStore();
+
+  const refreshMetrics = useCallback(() => {
+    getSchoolDashboardMetrics()
+      .then((m) => {
+        if (m) setMetrics(m);
+      })
+      .catch(() => {
+        /* graceful offline fallback */
+      });
+  }, []);
+
+  useEffect(() => {
+    refreshMetrics();
+  }, [refreshMetrics]);
 
   const handleExportBatchData = async () => {
     somaticAudio.playStarBeaconChime();
@@ -159,13 +182,43 @@ export const SchoolDashboard: React.FC<SchoolDashboardProps> = ({
           </div>
         </div>
 
-        {/* Top 4 Aggregate KPIs */}
+        {/* Top 4 Aggregate KPIs (Live Computed Metrics) */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {[
-            { label: 'Active Learners', value: '1,204', icon: <Users size={18} className="text-blue-600" />, trend: 'Grade 9 to 12 Aggregate', color: 'bg-blue-50 border-blue-200' },
-            { label: 'Quests Explored', value: '45.2k', icon: <BookOpen size={18} className="text-emerald-600" />, trend: '+5.4% this week', color: 'bg-emerald-50 border-emerald-200' },
-            { label: 'Skills Cultivated', value: '8,902', icon: <GraduationCap size={18} className="text-indigo-600" />, trend: 'RIASEC & Logic Mastery', color: 'bg-indigo-50 border-indigo-200' },
-            { label: 'Cohort Wellbeing', value: 'A-', icon: <ArrowUpRight size={18} className="text-purple-600" />, trend: 'Equilibrium Stable', color: 'bg-purple-50 border-purple-200' }
+            {
+              label: 'Active Learners',
+              value: metrics ? metrics.active_learners.toLocaleString('en-IN') : '—',
+              icon: <Users size={18} className="text-blue-600" />,
+              trend: metrics
+                ? `${metrics.claimed_student_tokens} student • ${metrics.claimed_teacher_tokens} faculty codes`
+                : 'Loading campus cohort...',
+              color: 'bg-blue-50 border-blue-200'
+            },
+            {
+              label: 'Campus Tokens Issued',
+              value: metrics ? metrics.total_tokens_provisioned.toLocaleString('en-IN') : '—',
+              icon: <BookOpen size={18} className="text-emerald-600" />,
+              trend: 'Zero-PII Batch Provisioning',
+              color: 'bg-emerald-50 border-emerald-200'
+            },
+            {
+              label: 'Care & Tactics Active',
+              value: metrics ? String(metrics.deployed_interventions + metrics.custom_tactics_count) : '—',
+              icon: <GraduationCap size={18} className="text-indigo-600" />,
+              trend: metrics
+                ? `${metrics.deployed_interventions} care playbooks • ${metrics.custom_tactics_count} custom tactics`
+                : 'Pastoral & Classroom Playbooks',
+              color: 'bg-indigo-50 border-indigo-200'
+            },
+            {
+              label: 'Cohort Wellbeing',
+              value: metrics ? metrics.wellbeing_grade : '—',
+              icon: <ArrowUpRight size={18} className="text-purple-600" />,
+              trend: metrics?.open_escalations_count
+                ? `${metrics.open_escalations_count} peer support thread(s) open`
+                : 'DP K≥5 Protected Equilibrium',
+              color: 'bg-purple-50 border-purple-200'
+            }
           ].map((kpi, i) => (
             <motion.div 
               key={i}
@@ -235,6 +288,23 @@ export const SchoolDashboard: React.FC<SchoolDashboardProps> = ({
           >
             <Coffee size={16} />
             <span>PRERNA for Teachers &amp; Vitality</span>
+          </button>
+
+          <button
+            onClick={() => { somaticAudio.playSoftChime(); setActiveTab('responder_queue'); }}
+            className={`px-5 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+              activeTab === 'responder_queue'
+                ? 'bg-slate-900 text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <MessageSquareHeart size={16} />
+            <span>Peer Responder Queue &amp; Digest</span>
+            {(metrics?.open_escalations_count ?? 0) > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black">
+                {metrics?.open_escalations_count}
+              </span>
+            )}
           </button>
 
           <button
@@ -312,7 +382,7 @@ export const SchoolDashboard: React.FC<SchoolDashboardProps> = ({
           )}
 
           {activeTab === 'care' && (
-            <InstitutionalCareHub />
+            <InstitutionalCareHub onDataChanged={refreshMetrics} />
           )}
 
           {activeTab === 'teacher_vitality' && (
@@ -321,8 +391,14 @@ export const SchoolDashboard: React.FC<SchoolDashboardProps> = ({
             </Suspense>
           )}
 
+          {activeTab === 'responder_queue' && (
+            <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">Loading Confidential Peer Responder Console...</div>}>
+              <SchoolResponderConsole onDataChanged={refreshMetrics} />
+            </Suspense>
+          )}
+
           {activeTab === 'admin_provisioning' && (
-            <InstitutionalAdminPortal />
+            <InstitutionalAdminPortal onDataChanged={refreshMetrics} />
           )}
         </div>
 

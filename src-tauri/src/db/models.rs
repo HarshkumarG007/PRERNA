@@ -545,3 +545,119 @@ impl Decision {
         })
     }
 }
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SchoolTokenRecord {
+    pub token: String,
+    pub tenant_id: String,
+    pub target_role: String,
+    pub cohort_label: String,
+    pub status: String,
+    pub created_at: String,
+    pub claimed_at: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SchoolTokenRedemptionResult {
+    pub token: String,
+    pub tenant_id: String,
+    pub target_role: String,
+    pub cohort_label: String,
+    pub redeemed_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct CounselorNoteRecord {
+    pub id: String,
+    pub tenant_id: String,
+    pub cohort_label: String,
+    pub category: String,
+    pub content: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SchoolRiskDeployment {
+    pub risk_id: String,
+    pub is_deployed: bool,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SchoolTacticRecord {
+    pub id: String,
+    pub tenant_id: String,
+    pub title: String,
+    pub grade_band: String,
+    pub category: String,
+    pub summary: String,
+    pub steps: Vec<String>,
+    pub script_line: String,
+    pub author_role: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct TeacherEscalationRecord {
+    pub id: String,
+    pub tenant_id: String,
+    pub grade_band: String,
+    pub category: String,
+    pub priority: String,
+    pub route_type: String,
+    pub redacted_summary: String,
+    pub status: String,
+    pub responder_id: Option<String>,
+    pub responder_note: Option<String>,
+    pub outcome_tag: Option<String>,
+    pub opened_by_responder_count: i64,
+    pub last_opened_at: Option<String>,
+    pub created_at: String,
+    pub closed_at: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct TeacherEscalationInput {
+    pub tenant_id: Option<String>,
+    pub grade_band: String,
+    pub category: String,
+    pub priority: String,
+    pub route_type: String,
+    pub redacted_summary: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct DigestBucket {
+    pub label: String,
+    pub count: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct GatedTeacherDigest {
+    pub unlocked: bool,
+    pub active_teachers: usize,
+    pub total_incidents: usize,
+    pub min_teachers_required: usize,
+    pub min_incidents_required: usize,
+    pub min_cell_size: usize,
+    pub lock_reason: Option<String>,
+    pub grade_band_counts: Vec<DigestBucket>,
+    pub category_counts: Vec<DigestBucket>,
+    pub outcome_counts: Vec<DigestBucket>,
+    pub avg_resolution_minutes: Option<f64>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SchoolDashboardMetrics {
+    pub tenant_id: String,
+    pub active_learners: usize,
+    pub claimed_student_tokens: usize,
+    pub claimed_teacher_tokens: usize,
+    pub total_tokens_provisioned: usize,
+    pub deployed_interventions: usize,
+    pub counselor_notes_count: usize,
+    pub open_escalations_count: usize,
+    pub custom_tactics_count: usize,
+    pub wellbeing_grade: String,
+    pub wellbeing_index: Option<i32>,
+}

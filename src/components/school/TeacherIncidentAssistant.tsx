@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ShieldCheck,
   Lock,
@@ -19,14 +19,22 @@ import {
   EyeOff,
   Clock,
   HelpCircle,
+  KeyRound,
 } from 'lucide-react';
 import {
   CLASSROOM_TACTICS_LIBRARY,
+  ClassroomTactic,
   GradeBand,
   IncidentCategory,
   TeacherLanguage,
   retrieveMatchingTactics,
 } from '../../engine/teacher/classroomTacticsLibrary';
+import {
+  SchoolTacticRecord,
+  listSchoolTactics,
+  submitTeacherEscalation,
+} from '../../services/schoolService';
+import { SchoolTokenRedeemModal } from './SchoolTokenRedeemModal';
 import {
   TEACHER_VAULT_KEYS,
   TeacherSessionEntry,
@@ -116,6 +124,22 @@ export const TeacherIncidentAssistant: React.FC<TeacherIncidentAssistantProps> =
   const [libraryQuery, setLibraryQuery] = useState('');
   const [libraryCategory, setLibraryCategory] = useState<IncidentCategory | 'all'>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showTokenModal, setShowTokenModal] = useState(false);
+  const [schoolCustomTactics, setSchoolCustomTactics] = useState<SchoolTacticRecord[]>([]);
+  const [escalatedResponseId, setEscalatedResponseId] = useState<string | null>(null);
+  const [isEscalating, setIsEscalating] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    listSchoolTactics()
+      .then((list) => {
+        if (mounted && Array.isArray(list)) setSchoolCustomTactics(list);
+      })
+      .catch(() => { /* fallback gracefully */ });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const staffedNow = isWithinSchoolStaffedHours();
   // Mathematical aggregate check proving Principal cannot unlock teacher pulse below n=10 & 5 incidents
@@ -273,18 +297,91 @@ export const TeacherIncidentAssistant: React.FC<TeacherIncidentAssistantProps> =
     setTimeout(() => setCopiedId(null), 1800);
   };
 
-  const filteredLibrary = libraryQuery.trim()
-    ? retrieveMatchingTactics({
-        category: libraryCategory === 'all' ? undefined : libraryCategory,
-        gradeBand,
-        query: libraryQuery,
-        limit: 12,
-      })
-    : CLASSROOM_TACTICS_LIBRARY.filter((t) => {
-        const matchCat = libraryCategory === 'all' || t.category === libraryCategory;
-        const matchGrade = gradeBand === 'all' || t.gradeBand === 'all' || t.gradeBand === gradeBand;
-        return matchCat && matchGrade;
+  const ALLOWED_TACTIC_CATEGORIES = [
+    'student_aggression',
+    'disruption',
+    'parent_conflict',
+    'admin_pressure',
+    'peer_conflict',
+    'emotional_overload',
+  ] as const;
+
+  const customMappedTactics: Array<ClassroomTactic & { isCampusCustom?: boolean }> = schoolCustomTactics.map((t) => ({
+    id: t.id,
+    category: (ALLOWED_TACTIC_CATEGORIES.includes(t.category as ClassroomTactic['category'])
+      ? t.category
+      : 'disruption') as ClassroomTactic['category'],
+    gradeBand: (['all', 'primary', 'middle', 'secondary'].includes(t.grade_band)
+      ? t.grade_band
+      : 'all') as GradeBand,
+    windowMinutes: 3,
+    keywords: [t.title.toLowerCase(), t.summary.toLowerCase()],
+    summary: t.summary,
+    titleEn: t.title,
+    titleHi: 'Campus Playbook Tactic',
+    immediateStepEn: t.summary,
+    immediateStepHi: t.summary,
+    immediateStepHinglish: t.summary,
+    exactScriptEn: t.script_line || t.summary,
+    exactScriptHi: t.script_line || t.summary,
+    avoidSaying: 'Pause before escalating — use the school house transition signal first.',
+    whyItWorks: 'School counselor and lead educator campus-tailored protocol.',
+    isCampusCustom: true,
+  }));
+
+  const filteredCustomTactics = customMappedTactics.filter((t) => {
+    const matchCat = libraryCategory === 'all' || t.category === libraryCategory;
+    const matchGrade = gradeBand === 'all' || t.gradeBand === 'all' || t.gradeBand === gradeBand;
+    const q = libraryQuery.trim().toLowerCase();
+    const matchQuery =
+      !q ||
+      t.titleEn.toLowerCase().includes(q) ||
+      t.immediateStepEn.toLowerCase().includes(q) ||
+      t.exactScriptEn.toLowerCase().includes(q);
+    return matchCat && matchGrade && matchQuery;
+  });
+
+  const filteredLibrary: Array<ClassroomTactic & { isCampusCustom?: boolean }> = libraryQuery.trim()
+    ? [
+        ...filteredCustomTactics,
+        ...retrieveMatchingTactics({
+          category: libraryCategory === 'all' ? undefined : libraryCategory,
+          gradeBand,
+          query: libraryQuery,
+          limit: 12,
+        }),
+      ]
+    : [
+        ...filteredCustomTactics,
+        ...CLASSROOM_TACTICS_LIBRARY.filter((t) => {
+          const matchCat = libraryCategory === 'all' || t.category === libraryCategory;
+          const matchGrade = gradeBand === 'all' || t.gradeBand === 'all' || t.gradeBand === gradeBand;
+          return matchCat && matchGrade;
+        }),
+      ];
+
+  const handleEscalateToSchoolQueue = async () => {
+    if (!activeResponse || isEscalating) return;
+    setIsEscalating(true);
+    try {
+      await submitTeacherEscalation({
+        grade_band: gradeBand,
+        category: CATEGORY_LABELS[activeResponse.classification.category] || 'Classroom Support',
+        priority: activeResponse.priority || 'P2',
+        route_type: 'HUMAN',
+        redacted_summary: activeResponse.redactedMessage || activeResponse.replyText.slice(0, 140),
       });
+      setEscalatedResponseId(activeResponse.id);
+      somaticAudio.playStarBeaconChime();
+      setStatusBanner(
+        'Anonymized request routed to your school Senior Peer / Counselor Queue (zero teacher identity attached).'
+      );
+    } catch (err) {
+      setStatusBanner(`Could not send to campus queue: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setIsEscalating(false);
+    }
+  };
 
   const buildPeerWhatsAppUrl = () => {
     const cleanNum = peerPhone.replace(/[^\d]/g, '');
@@ -322,31 +419,42 @@ export const TeacherIncidentAssistant: React.FC<TeacherIncidentAssistantProps> =
           </p>
         </div>
 
-        {/* Desk Mode Tabs */}
-        {consent?.accepted && (
-          <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-2xl border border-slate-200 self-start">
-            <button
-              type="button"
-              onClick={() => setDeskMode('triage')}
-              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                deskMode === 'triage' ? 'bg-teal-700 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Sparkles size={14} />
-              <span>4-Min Assist</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setDeskMode('library')}
-              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                deskMode === 'library' ? 'bg-teal-700 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <BookOpen size={14} />
-              <span>Tactic Library ({CLASSROOM_TACTICS_LIBRARY.length})</span>
-            </button>
-          </div>
-        )}
+        {/* Desk Mode & Campus Link Tabs */}
+        <div className="flex flex-wrap items-center gap-2 self-start">
+          <button
+            type="button"
+            onClick={() => setShowTokenModal(true)}
+            className="min-h-[44px] px-3.5 py-2 rounded-2xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <KeyRound size={14} />
+            <span>Link Campus Code</span>
+          </button>
+
+          {consent?.accepted && (
+            <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-2xl border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setDeskMode('triage')}
+                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  deskMode === 'triage' ? 'bg-teal-700 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Sparkles size={14} />
+                <span>4-Min Assist</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeskMode('library')}
+                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  deskMode === 'library' ? 'bg-teal-700 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <BookOpen size={14} />
+                <span>Tactic Library ({CLASSROOM_TACTICS_LIBRARY.length + schoolCustomTactics.length})</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {statusBanner && (
@@ -783,6 +891,26 @@ export const TeacherIncidentAssistant: React.FC<TeacherIncidentAssistantProps> =
                     )}
 
                     <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isEscalating || escalatedResponseId === activeResponse.id}
+                        onClick={() => void handleEscalateToSchoolQueue()}
+                        className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition-colors ${
+                          escalatedResponseId === activeResponse.id
+                            ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                            : 'bg-indigo-700 hover:bg-indigo-800 text-white'
+                        }`}
+                      >
+                        <Users size={14} />
+                        <span>
+                          {escalatedResponseId === activeResponse.id
+                            ? 'Sent to School Peer Queue (Zero Identity)'
+                            : isEscalating
+                              ? 'Routing...'
+                              : 'Escalate Anonymously to School Peer Queue'}
+                        </span>
+                      </button>
+
                       {buildPeerWhatsAppUrl() ? (
                         <a
                           href={buildPeerWhatsAppUrl()!}
@@ -795,7 +923,7 @@ export const TeacherIncidentAssistant: React.FC<TeacherIncidentAssistantProps> =
                         </a>
                       ) : (
                         <span className="text-[11px] text-slate-500">
-                          Add an on-call senior teacher/wellness coordinator number above to open an anonymised 1-tap WhatsApp relay (or call Tele-MANAS 14416 anytime).
+                          Route to your school&apos;s Senior Peer Queue above or add a colleague WhatsApp number (or call Tele-MANAS 14416 anytime).
                         </span>
                       )}
                     </div>
@@ -886,9 +1014,16 @@ export const TeacherIncidentAssistant: React.FC<TeacherIncidentAssistantProps> =
                   <div key={tactic.id} className="p-4 rounded-2xl bg-[#FAFAF7] border border-slate-200 space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <span className="text-[10px] font-black uppercase text-teal-800 bg-teal-50 px-2 py-0.5 rounded-full border border-teal-200">
-                          {CATEGORY_LABELS[tactic.category]} • {tactic.windowMinutes}m
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-black uppercase text-teal-800 bg-teal-50 px-2 py-0.5 rounded-full border border-teal-200">
+                            {CATEGORY_LABELS[tactic.category]} • {tactic.windowMinutes}m
+                          </span>
+                          {tactic.isCampusCustom && (
+                            <span className="text-[10px] font-black uppercase text-indigo-800 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-200">
+                              Campus Custom
+                            </span>
+                          )}
+                        </div>
                         <h5 className="text-sm font-black text-slate-900 mt-1">{tactic.titleEn}</h5>
                         <div className="text-[11px] font-serif text-slate-600">{tactic.titleHi}</div>
                       </div>
@@ -925,6 +1060,16 @@ export const TeacherIncidentAssistant: React.FC<TeacherIncidentAssistantProps> =
           {aggregateCheck.allowed ? 'Digest Threshold Met' : aggregateCheck.reason}
         </span>
       </div>
+
+      <SchoolTokenRedeemModal
+        isOpen={showTokenModal}
+        onClose={() => setShowTokenModal(false)}
+        roleLabel="teacher"
+        onRedeemed={() => {
+          listSchoolTactics().then(setSchoolCustomTactics).catch(() => {});
+          setStatusBanner('Campus faculty code linked safely. School Playbook & Peer Queue connected.');
+        }}
+      />
     </div>
   );
 };

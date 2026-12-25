@@ -38,7 +38,7 @@ export const ClassroomHandoutModal: React.FC<ClassroomHandoutModalProps> = ({
       const map: Record<string, string> = {};
       for (const t of tokens) {
         try {
-          const unlockUrl = `https://harshkumarg007.github.io/PRERNA/?token=${encodeURIComponent(t.token)}`;
+          const unlockUrl = `https://harshkumarg007.github.io/PRERNA/?school_code=${encodeURIComponent(t.token)}`;
           map[t.token] = await QRCode.toDataURL(unlockUrl, {
             width: 140,
             margin: 1,

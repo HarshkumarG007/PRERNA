@@ -225,4 +225,69 @@ CREATE TABLE IF NOT EXISTS decisions (
     audit_id TEXT,
     FOREIGN KEY (subject_id) REFERENCES users(id) ON DELETE CASCADE
 );
+
+-- Institutional School Provisioning & Zero-PII Token Ledger (Migration v4)
+CREATE TABLE IF NOT EXISTS school_tokens (
+    token TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    target_role TEXT NOT NULL, -- 'student' | 'teacher'
+    cohort_label TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'available', -- 'available' | 'claimed'
+    created_at TEXT NOT NULL,
+    claimed_at TEXT
+);
+
+-- Encrypted Counselor Pastoral Action Log (Migration v4)
+CREATE TABLE IF NOT EXISTS counselor_notes (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    author_id TEXT NOT NULL,
+    cohort_label TEXT NOT NULL,
+    category TEXT NOT NULL,
+    content_enc TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+-- Institutional Systemic Risk Deployment Persistence (Migration v4)
+CREATE TABLE IF NOT EXISTS school_risk_deployments (
+    tenant_id TEXT NOT NULL,
+    risk_id TEXT NOT NULL,
+    is_deployed INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, risk_id)
+);
+
+-- Curated & School-Published Classroom Tactic Library (TeacherWell FR-10, Migration v4)
+CREATE TABLE IF NOT EXISTS school_tactics (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    grade_band TEXT NOT NULL,
+    category TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    steps_json TEXT NOT NULL,
+    script_line TEXT NOT NULL,
+    author_role TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+-- Confidential Senior Peer / Counselor Responder Queue (TeacherWell FR-07/09/14, zero reporter PII)
+CREATE TABLE IF NOT EXISTS teacher_escalations (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    grade_band TEXT NOT NULL,
+    category TEXT NOT NULL,
+    priority TEXT NOT NULL, -- 'P0' | 'P1' | 'P2'
+    route_type TEXT NOT NULL, -- 'HUMAN' | 'ADVISORY'
+    redacted_summary_enc TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open', -- 'open' | 'claimed' | 'closed'
+    responder_id TEXT,
+    responder_note_enc TEXT,
+    outcome_tag TEXT,
+    opened_by_responder_count INTEGER NOT NULL DEFAULT 0,
+    last_opened_at TEXT,
+    created_at TEXT NOT NULL,
+    closed_at TEXT
+);
 "#;

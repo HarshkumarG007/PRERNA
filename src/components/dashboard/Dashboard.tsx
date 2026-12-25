@@ -17,7 +17,8 @@ import {
   Wind,
   Printer,
   Moon,
-  Volume2
+  Volume2,
+  KeyRound
 } from 'lucide-react';
 
 // Sub-components
@@ -41,6 +42,7 @@ const SomaticBreathingCompanion = lazy(() => import('../growth/SomaticBreathingC
 const LifeBlueprintExport = lazy(() => import('../growth/LifeBlueprintExport').then(m => ({ default: m.LifeBlueprintExport })));
 const AtmaJnanaOriginModal = lazy(() => import('../common/AtmaJnanaOriginModal').then(m => ({ default: m.AtmaJnanaOriginModal })));
 const AboutDeveloperModal = lazy(() => import('../common/AboutDeveloperModal').then(m => ({ default: m.AboutDeveloperModal })));
+const SchoolTokenRedeemModal = lazy(() => import('../school/SchoolTokenRedeemModal').then(m => ({ default: m.SchoolTokenRedeemModal })));
 
 export const Dashboard: React.FC = () => {
   const user = useUser();
@@ -52,6 +54,13 @@ export const Dashboard: React.FC = () => {
   const [showBlueprintModal, setShowBlueprintModal] = useState(false);
   const [showAtmaModal, setShowAtmaModal] = useState(false);
   const [showDevModal, setShowDevModal] = useState(false);
+  const [showCampusTokenModal, setShowCampusTokenModal] = useState<boolean>(() => {
+    try {
+      return Boolean(localStorage.getItem('prerna_pending_school_code'));
+    } catch {
+      return false;
+    }
+  });
   const navigate = useNavigate();
 
   const sixteenType = React.useMemo(() => resolveSixteenType(profile), [profile]);
@@ -134,6 +143,16 @@ export const Dashboard: React.FC = () => {
               <Printer size={13} className="text-indigo-600" />
               <span className="hidden md:inline">Life</span>
               <span>Blueprint</span>
+            </button>
+
+            <button
+              onClick={() => setShowCampusTokenModal(true)}
+              className="px-2.5 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 font-bold text-xs transition-colors border border-teal-200 flex items-center gap-1.5 cursor-pointer shadow-2xs"
+              title="Link Zero-PII School Campus Token"
+            >
+              <KeyRound size={13} className="text-teal-700" />
+              <span className="hidden md:inline">Campus</span>
+              <span>Code</span>
             </button>
 
             <button 
@@ -514,6 +533,15 @@ export const Dashboard: React.FC = () => {
           <AboutDeveloperModal
             isOpen={showDevModal}
             onClose={() => setShowDevModal(false)}
+          />
+        )}
+
+        {/* School Campus Zero-PII Token Redemption Modal */}
+        {showCampusTokenModal && (
+          <SchoolTokenRedeemModal
+            isOpen={showCampusTokenModal}
+            onClose={() => setShowCampusTokenModal(false)}
+            roleLabel="student"
           />
         )}
       </Suspense>

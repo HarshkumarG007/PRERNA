@@ -89,3 +89,232 @@ export function downloadCohortReportJson(report: SchoolAnalyticsReport, cohortLa
   URL.revokeObjectURL(url);
 }
 
+export interface SchoolTokenRecord {
+  token: string;
+  tenant_id: string;
+  target_role: 'student' | 'teacher';
+  cohort_label: string;
+  status: 'available' | 'claimed';
+  created_at: string;
+  claimed_at?: string | null;
+}
+
+export interface SchoolTokenRedemptionResult {
+  token: string;
+  tenant_id: string;
+  target_role: 'student' | 'teacher';
+  cohort_label: string;
+  redeemed_at: string;
+}
+
+export interface CounselorNoteRecord {
+  id: string;
+  tenant_id: string;
+  cohort_label: string;
+  category: string;
+  content: string;
+  created_at: string;
+}
+
+export interface SchoolRiskDeployment {
+  risk_id: string;
+  is_deployed: boolean;
+  updated_at: string;
+}
+
+export interface SchoolTacticRecord {
+  id: string;
+  tenant_id: string;
+  title: string;
+  grade_band: string;
+  category: string;
+  summary: string;
+  steps: string[];
+  script_line: string;
+  author_role: string;
+  created_at: string;
+}
+
+export interface TeacherEscalationRecord {
+  id: string;
+  tenant_id: string;
+  grade_band: string;
+  category: string;
+  priority: 'P0' | 'P1' | 'P2' | string;
+  route_type: 'HUMAN' | 'ADVISORY' | string;
+  redacted_summary: string;
+  status: 'open' | 'claimed' | 'closed' | string;
+  responder_id?: string | null;
+  responder_note?: string | null;
+  outcome_tag?: string | null;
+  opened_by_responder_count: number;
+  last_opened_at?: string | null;
+  created_at: string;
+  closed_at?: string | null;
+}
+
+export interface TeacherEscalationInput {
+  tenant_id?: string | null;
+  grade_band: string;
+  category: string;
+  priority: string;
+  route_type: string;
+  redacted_summary: string;
+}
+
+export interface DigestBucket {
+  label: string;
+  count: number;
+}
+
+export interface GatedTeacherDigest {
+  unlocked: boolean;
+  active_teachers: number;
+  total_incidents: number;
+  min_teachers_required: number;
+  min_incidents_required: number;
+  min_cell_size: number;
+  lock_reason?: string | null;
+  grade_band_counts: DigestBucket[];
+  category_counts: DigestBucket[];
+  outcome_counts: DigestBucket[];
+  avg_resolution_minutes?: number | null;
+}
+
+export interface SchoolDashboardMetrics {
+  tenant_id: string;
+  active_learners: number;
+  claimed_student_tokens: number;
+  claimed_teacher_tokens: number;
+  total_tokens_provisioned: number;
+  deployed_interventions: number;
+  counselor_notes_count: number;
+  open_escalations_count: number;
+  custom_tactics_count: number;
+  wellbeing_grade: string;
+  wellbeing_index?: number | null;
+}
+
+export async function listSchoolTokens(): Promise<SchoolTokenRecord[]> {
+  return await invoke<SchoolTokenRecord[]>('list_school_tokens');
+}
+
+export async function provisionSchoolTokens(
+  cohortLabel: string,
+  targetRole: 'student' | 'teacher',
+  tokens: string[]
+): Promise<SchoolTokenRecord[]> {
+  return await invoke<SchoolTokenRecord[]>('provision_school_tokens', {
+    cohortLabel,
+    targetRole,
+    tokens
+  });
+}
+
+export async function toggleSchoolTokenStatus(token: string): Promise<SchoolTokenRecord> {
+  return await invoke<SchoolTokenRecord>('toggle_school_token_status', { token });
+}
+
+export async function redeemSchoolJoinCode(code: string): Promise<SchoolTokenRedemptionResult> {
+  return await invoke<SchoolTokenRedemptionResult>('redeem_school_join_code', { code });
+}
+
+export async function listCounselorNotes(): Promise<CounselorNoteRecord[]> {
+  return await invoke<CounselorNoteRecord[]>('list_counselor_notes');
+}
+
+export async function addCounselorNote(
+  cohortLabel: string,
+  category: string,
+  content: string
+): Promise<CounselorNoteRecord> {
+  return await invoke<CounselorNoteRecord>('add_counselor_note', {
+    cohortLabel,
+    category,
+    content
+  });
+}
+
+export async function deleteCounselorNote(noteId: string): Promise<boolean> {
+  return await invoke<boolean>('delete_counselor_note', { noteId });
+}
+
+export async function listRiskDeployments(): Promise<SchoolRiskDeployment[]> {
+  return await invoke<SchoolRiskDeployment[]>('list_risk_deployments');
+}
+
+export async function setRiskDeployment(
+  riskId: string,
+  isDeployed: boolean
+): Promise<SchoolRiskDeployment> {
+  return await invoke<SchoolRiskDeployment>('set_risk_deployment', {
+    riskId,
+    isDeployed
+  });
+}
+
+export async function listSchoolTactics(tenantId?: string): Promise<SchoolTacticRecord[]> {
+  return await invoke<SchoolTacticRecord[]>('list_school_tactics', {
+    tenantId: tenantId || null
+  });
+}
+
+export async function addSchoolTactic(params: {
+  title: string;
+  gradeBand: string;
+  category: string;
+  summary: string;
+  steps: string[];
+  scriptLine: string;
+}): Promise<SchoolTacticRecord> {
+  return await invoke<SchoolTacticRecord>('add_school_tactic', params);
+}
+
+export async function deleteSchoolTactic(tacticId: string): Promise<boolean> {
+  return await invoke<boolean>('delete_school_tactic', { tacticId });
+}
+
+export async function submitTeacherEscalation(
+  input: TeacherEscalationInput
+): Promise<TeacherEscalationRecord> {
+  return await invoke<TeacherEscalationRecord>('submit_teacher_escalation', { input });
+}
+
+export async function listTeacherEscalations(): Promise<TeacherEscalationRecord[]> {
+  return await invoke<TeacherEscalationRecord[]>('list_teacher_escalations');
+}
+
+export async function openTeacherEscalationThread(
+  escalationId: string
+): Promise<TeacherEscalationRecord> {
+  return await invoke<TeacherEscalationRecord>('open_teacher_escalation_thread', {
+    escalationId
+  });
+}
+
+export async function claimTeacherEscalation(
+  escalationId: string
+): Promise<TeacherEscalationRecord> {
+  return await invoke<TeacherEscalationRecord>('claim_teacher_escalation', { escalationId });
+}
+
+export async function closeTeacherEscalation(
+  escalationId: string,
+  outcomeTag: string,
+  responderNote?: string
+): Promise<TeacherEscalationRecord> {
+  return await invoke<TeacherEscalationRecord>('close_teacher_escalation', {
+    escalationId,
+    outcomeTag,
+    responderNote: responderNote || null
+  });
+}
+
+export async function getGatedTeacherDigest(): Promise<GatedTeacherDigest> {
+  return await invoke<GatedTeacherDigest>('get_gated_teacher_digest');
+}
+
+export async function getSchoolDashboardMetrics(): Promise<SchoolDashboardMetrics> {
+  return await invoke<SchoolDashboardMetrics>('get_school_dashboard_metrics');
+}
+

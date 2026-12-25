@@ -13,6 +13,7 @@ import {
 import { 
   SchoolAnalyticsReport, 
   generateSchoolReport, 
+  getSchoolStudents,
   downloadCohortReportCsv, 
   downloadCohortReportJson 
 } from '../../services/schoolService';
@@ -24,20 +25,37 @@ interface CohortFilterOption {
   studentIds: string[];
 }
 
+const DEFAULT_COHORT_STUDENT_IDS = [
+  'vp-student-001', 'vp-student-002', 'vp-student-003', 'vp-student-004',
+  'vp-student-005', 'vp-student-006', 'vp-student-007', 'vp-student-008'
+];
+
 export const CohortAnalytics: React.FC = () => {
   const [report, setReport] = useState<SchoolAnalyticsReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedCohortId, setSelectedCohortId] = useState<string>('all');
+  const [enrolledStudents, setEnrolledStudents] = useState<string[]>(DEFAULT_COHORT_STUDENT_IDS);
+
+  useEffect(() => {
+    let mounted = true;
+    getSchoolStudents()
+      .then((ids) => {
+        if (mounted && Array.isArray(ids) && ids.length > 0) {
+          setEnrolledStudents(ids);
+        }
+      })
+      .catch(() => { /* keep initial cohort IDs */ });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const cohortOptions: CohortFilterOption[] = [
     {
       id: 'all',
-      label: 'Whole School Cohort (N=8)',
-      studentIds: [
-        'vp-student-001', 'vp-student-002', 'vp-student-003', 'vp-student-004',
-        'vp-student-005', 'vp-student-006', 'vp-student-007', 'vp-student-008'
-      ]
+      label: `Whole School Cohort (N=${enrolledStudents.length})`,
+      studentIds: enrolledStudents
     },
     {
       id: 'grade_10_11',
